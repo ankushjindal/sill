@@ -106,7 +106,7 @@ extension StreamClient {
         #if DEBUG
         return true
         #else
-        return false
+        return UserDefaults.standard.bool(forKey: "Darbar.screenRelay") // Modified for Darbar: the Screen relay dials 127.0.0.1 (DARBAR.md)
         #endif
     }
 
