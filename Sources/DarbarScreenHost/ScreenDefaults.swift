@@ -7,9 +7,11 @@ import SillHostCore
 /// with ours laid over them. Never the full initialiser (HostConfig.swift:79-82): a knob added upstream then
 /// keeps upstream's default until we decide ours (DARBAR.md, "Monthly rebase").
 ///
-/// Every connection reaches this Mac through the Darbar relay (brahma → the runner → 127.0.0.1:7455), which the
-/// host counts as away (sill:Sources/SillHost/OriginPolicy.swift:56-60, AwayPolicy.swift:18-20). So the away pair
-/// is the quality people see: 8 Mbps per 60 fps at Retina, not upstream's 4 Mbps at points (HostConfig.swift:112).
+/// Every connection reaches this Mac as a WebRTC data channel, phone to Mac directly (brahma only introduces the two;
+/// Contract v2), which PeerSession pipes to the remote door on 127.0.0.1:7455. The door listens on 127.0.0.1 alone and
+/// there is no home door (StreamServer's DarbarDoors, review H3), so a loopback source is the only kind, and the host
+/// counts it as a relay, away (sill:Sources/SillHost/OriginPolicy.swift:56-60, AwayPolicy.swift:18-20). So the away
+/// pair is the quality people see: 8 Mbps per 60 fps at Retina, not upstream's 4 Mbps at points (HostConfig.swift:112).
 enum ScreenDefaults {
     /// UserDefaults keys (this executable's own domain). Only for tuning and side-by-side tests; nothing writes
     /// them. Internet access has no key: it is always off.
@@ -30,11 +32,11 @@ enum ScreenDefaults {
 
     static func config(_ d: UserDefaults = .standard) -> HostConfig {
         var c = HostConfig.app
-        // The remote door, on 7455: the runner dials it on loopback for each relay session.
+        // The remote door, on 7455 (127.0.0.1 only): each PeerSession dials it for its data channel.
         c.remoteAccess = d.object(forKey: Key.remoteAccess) as? Bool ?? true
         c.remotePort = d.object(forKey: Key.remotePort) as? Int ?? remotePort
-        // Never the internet: the relay arrives on loopback, which the remote door admits as `relay`
-        // (OriginPolicy.swift:131-136) without this switch.
+        // Never the internet: every session arrives on loopback, which the remote door admits as `relay`
+        // (OriginPolicy.swift:131-136) without this switch. Off also means no router port mapping.
         c.internetAccess = false
         c.awayBitrate = d.object(forKey: Key.awayBitrate) as? Int ?? awayBitrate
         c.awayCaptureScale = CGFloat(d.object(forKey: Key.awayCaptureScale) as? Double ?? Double(awayCaptureScale))
@@ -42,7 +44,8 @@ enum ScreenDefaults {
         c.virtualDisplay = d.object(forKey: Key.virtualDisplay) as? Bool ?? false
         // Off: the phone's audio session is shared with Darbar's voice notes and Reading (sill.md §3, Audio session).
         c.sendAudio = d.object(forKey: Key.sendAudio) as? Bool ?? false
-        // Peer-to-peer Wi-Fi costs every Wi-Fi stream its steadiness (HostConfig.swift:28-34); the relay needs none.
+        // Peer-to-peer Wi-Fi costs every Wi-Fi stream its steadiness (HostConfig.swift:28-34), and it is the home
+        // listener's, which Darbar Screen doesn't have.
         c.directWireless = false
         c.offConsoleView = false
         // Within the bounds the pipeline supports (HostConfig.swift:139-148): 1-200 Mbps, Retina or points.

@@ -14,8 +14,10 @@ import Security
 /// one of the allowed identifiers (Darbar.app, com.chartmath.darbar.mac). bun is deliberately not allowed: it is
 /// signed with our team inside Darbar.app, and any agent could run it with a script of its own.
 ///
-/// A copy with no team (ad hoc, a test build) checks the identifier alone, which any ad hoc signature can claim;
-/// it says so once in the log. Releases are Developer ID signed.
+/// A copy with no team (ad hoc, a test build) refuses the three verbs outright (review L1): an identifier is all
+/// it could check, and any process of this user can sign itself ad hoc with any identifier. Only a test run from
+/// Terminal, `DARBAR_SCREEN_KEEPER=dev`, checks the identifier alone, and says so in the log. Releases are
+/// Developer ID signed.
 ///
 /// The peer is read by audit token (LOCAL_PEERTOKEN), never by pid, so a pid reused between accept and the
 /// check names no other process. The Security calls are those sill:Sources/SillMenuBar/UpdateInstaller.swift:
@@ -54,8 +56,15 @@ enum CallerCheck {
         return team
     }()
 
-    /// "team" when a caller must carry this copy's team, "identifier" when only its identifier is checked.
-    static var mode: String { ownTeam == nil ? "identifier" : "team" }
+    /// A test run by hand (main.swift): DARBAR_SCREEN_KEEPER=dev.
+    static let devRun = ProcessInfo.processInfo.environment["DARBAR_SCREEN_KEEPER"] == "dev"
+
+    /// Whether `offerForHub`, `showPairing` and `quit` can be answered at all: a team to check, or a dev run.
+    static var answersPairingVerbs: Bool { ownTeam != nil || devRun }
+
+    /// "team" when a caller must carry this copy's team, "identifier" when only its identifier is checked (no team,
+    /// a dev run), "refused" when the three verbs are refused to everyone (no team, kept by the launcher).
+    static var mode: String { ownTeam != nil ? "team" : (devRun ? "identifier" : "refused") }
 
     static let requirementText: String = {
         let ids = callers.map { "identifier \"\($0)\"" }.joined(separator: " or ")
@@ -84,7 +93,7 @@ enum CallerCheck {
 
     /// Whether the peer's running code satisfies `requirement`.
     static func allowed(_ peer: Peer) -> Bool {
-        guard let token = peer.token, let requirement else { return false }
+        guard answersPairingVerbs, let token = peer.token, let requirement else { return false }
         let data = withUnsafeBytes(of: token) { Data($0) }
         let attributes = [kSecGuestAttributeAudit as String: data] as CFDictionary
         var guest: SecCode?

@@ -15,6 +15,7 @@ Upstream files (each marked "Modified for Darbar"):
 |---|---|
 | `Package.swift` | the `DarbarScreenHost` product and executable target; the WebRTC package (`stasel/WebRTC`, exact `159.0.0`) as a dependency of that target only |
 | `iOSClient/StreamClient+Remote.swift` | one line: `keepsLoopback` is also true when the app sets the `UserDefaults` bool `Darbar.screenRelay`, so a release build keeps and dials 127.0.0.1 (ScreenKit's local listener). DEBUG builds were already true |
+| `Sources/SillHost/StreamServer.swift` | `DarbarDoors.localOnly` (a `package` switch only Darbar Screen sets, before its coordinator): the home door becomes `.closed` (no listener, so no LAN door and no Bonjour) and `loopbackOnly` is true, so the remote door listens on 127.0.0.1 alone through upstream's TEST ONLY loopback path (`RemoteServer.startListener`). Three marked lines and the small enum at the top. It only narrows who reaches a door (review H3) |
 
 Our own files:
 
@@ -25,14 +26,54 @@ Our own files:
 | `ScreenHost.swift` | the coordinator, wired as `SillMenuBar/AppModel.swift` does (testHooks false, hostVersion = `Upstream.version`, promptForPermissions false); the control socket's verbs; sessions; pairing; permissions; App Nap hold |
 | `ScreenDefaults.swift` | our settings over `HostConfig.app`: remote door on, port 7455, internet off, away 8 Mbps at Retina, virtual display and Send Audio off |
 | `PeerSession.swift` | one WebRTC answerer per Screen session: data channel `sill` ⇄ TCP 127.0.0.1:7455, with backpressure |
-| `ControlServer.swift`, `CallerCheck.swift` | `~/Darbar/.runner/screen-ctl/ctl.sock` (dir 0700, socket 0600), JSON lines; the code-signature check for `showPairing`, `offerForHub`, `quit` |
+| `ControlServer.swift`, `CallerCheck.swift` | `~/Darbar/.runner/screen-ctl/ctl.sock` (dir 0700, socket 0600), JSON lines; the code-signature check for `showPairing`, `offerForHub`, `quit` (refused outright by a build with no team, unless `DARBAR_SCREEN_KEEPER=dev`) |
+| `ForgetIdentity.swift` | `DarbarScreenHost --forget-identity`: deletes this Mac's Sill identity and trust list from the keychain (below), for Darbar's uninstall |
 | `ScreenStatus.swift` | the status and answer lines |
 | `PairWindow.swift`, `PermissionsWindow.swift`, `DevicesWindow.swift` | the three small windows (AppKit, no SwiftUI) |
 | `Upstream.swift`, `Log.swift` | the upstream version; log to `~/Library/Logs/Darbar/Screen.log` |
-| `Darbar/check-patch.sh` | fails when our patch or its surroundings move (below) |
+| `Darbar/check-patch.sh` | fails when our patches or the upstream lines they rest on move (below) |
 
-Nothing else upstream is edited. The wire is untouched: Darbar Screen works with the App Store Sill app, and ScreenKit
-works with a stock Sill.app.
+Nothing else upstream is edited. The wire is untouched: ScreenKit works with a stock Sill.app. Darbar Screen has no
+home door and its remote door is on 127.0.0.1, so a stock Sill client reaches it only through Darbar's WebRTC pipe
+(ScreenKit), never by Bonjour or an address.
+
+## The doors (review H3)
+
+Darbar Screen keeps both of Sill's doors on the Mac: no home listener, no Bonjour, the remote door (7455) bound to
+127.0.0.1. Every session is a WebRTC data channel (phone and Mac direct; brahma only introduces them) that
+`PeerSession` pipes to 127.0.0.1:7455, where Sill admits it as a relay and pairing decides who gets in. `homePairing`
+stays true on purpose: false would ask Sill for its plain home door (plain TCP, no pairing), so if our patch were lost
+the fallback is Sill.app's paired TLS door, not an open one. `lsof -iTCP -sTCP:LISTEN -P | grep DarbarScr` should show
+`127.0.0.1:7455` and nothing else.
+
+## The control socket's forget verbs (review M1)
+
+Any process of this user (peer uid checked, like `offer` and `status`; no signature check, since the runner is bun):
+- `{"t":"forgetAll"}` → `{"t":"ok","ok":true,"removed":N}`: every paired device leaves the trust list, an open pairing
+  window closes, every Screen session ends.
+- `{"t":"forget","device":"<fingerprint>"}` → `{"t":"ok","ok":true,"removed":0|1}`: one device. The id is the device
+  key's fingerprint (base64url SHA-256 of its SubjectPublicKeyInfo, 43 characters), Sill's own stable device id.
+- Either fails with `{"t":"error","ok":false,"why",…}` while the host is starting or when the keychain won't save.
+
+## Uninstall: the keychain items (review M2)
+
+`DarbarScreenHost --forget-identity` (run with Darbar Screen stopped) deletes, exit 0 when all are gone. The items are
+Sill's own names (`KeychainIdentityStore`), so on a Mac where a non-entitled Sill.app also ran they are shared with it:
+- generic passwords, service **`me.saffer.sill.remote`**, accounts **`recognition-key`**, **`paired-devices`**,
+  **`require-pairing`**;
+- a private key (class key, not a password), application tag **`me.saffer.sill.remote.host-key`**, label
+  **`Sill Remote Access`**.
+
+It deletes them in the login keychain (every build without our provisioning profile) and, when the binary holds the
+`keychain-access-groups` entitlement, in the data-protection keychain under our group. The fallback for uninstall.sh,
+login keychain only:
+```
+for a in recognition-key paired-devices require-pairing; do
+  security delete-generic-password -s me.saffer.sill.remote -a "$a" >/dev/null 2>&1
+done
+```
+`security` has no command for the key by application tag, and it can't reach data-protection items at all (only the
+entitled binary can): with the key left, a reinstall keeps the Mac ID but trusts no phone, since the trust list is gone.
 
 ## Build (on the Mac)
 
@@ -44,11 +85,11 @@ DARBAR_SCREEN_KEEPER=dev .build/arm64-apple-macosx/release/DarbarScreenHost     
 The first build resolves WebRTC (network) and writes `Package.resolved`: commit it. The bare binary keeps its identity in
 memory (pairings last one run) and its TCC grants belong to Terminal; the real thing is the bundle.
 
-Bundling (darbar-app `mac/scripts`, not here): `Darbar Screen.app`, bundle id `com.chartmath.darbar.screen`, executable
-`DarbarScreenHost`. Info.plist as `Packaging/Info.plist` lines 28-46: `LSUIElement` true, `LSMinimumSystemVersion` 14.0,
-`NSPrincipalClass` NSApplication, `NSBonjourServices` [`_sill._tcp`], `NSLocalNetworkUsageDescription` (our words; WebRTC
-gathers LAN candidates too, so the first session may ask), `NSSupportsAutomaticTermination` and
-`NSSupportsSuddenTermination` false. Optional `DarbarScreenCallers` (array) overrides who may ask for pairing
+Bundling (darbar-app `mac/scripts`, not here): `Darbar Screen.app` in `Darbar.app/Contents/Helpers/`, bundle id
+`com.chartmath.darbar.screen`, executable `DarbarScreenHost`. Info.plist as `Packaging/Info.plist` lines 28-46, minus
+Bonjour: `LSUIElement` true, `LSMinimumSystemVersion` 14.0, `NSPrincipalClass` NSApplication, **no**
+`NSBonjourServices` (no home door, nothing advertised), `NSLocalNetworkUsageDescription` kept (our words; WebRTC gathers
+LAN candidates, so the first session may ask), `NSSupportsAutomaticTermination` and `NSSupportsSuddenTermination` false. Optional `DarbarScreenCallers` (array) overrides who may ask for pairing
 (default `com.chartmath.darbar.mac`). Copy `.build/arm64-apple-macosx/release/WebRTC.framework` to
 `Contents/Frameworks/`, `install_name_tool -add_rpath @executable_path/../Frameworks` on the executable, and sign the
 framework with our identity before the app (hardened runtime's library validation refuses a framework signed by
@@ -58,11 +99,12 @@ someone else). Fix the SDK version with `vtool` as `Scripts/make-app.sh:97-100` 
 ## Monthly rebase
 
 1. `git fetch upstream --tags`; read the release's notes (`Scripts/steps.sh list`).
-2. `Darbar/check-patch.sh vX.Y.Z`: is upstream's `keepsLoopback` still the shape we patch? If not, read the new code
-   before going on.
+2. `Darbar/check-patch.sh vX.Y.Z`: are upstream's `keepsLoopback`, `StreamServer.init`/`loopbackOnly`/`start()`,
+   `bindToLoopback`, the remote door's listener and the keychain item names still the shapes we rely on? If not, read
+   the new code before going on.
 3. `git checkout -b darbar/vX.Y.Z vX.Y.Z`, cherry-pick our commits. Expected conflicts: `Package.swift` only.
-4. Set `Upstream.version`. Run `Darbar/check-patch.sh` (no argument): it checks our patched block, the loopback
-   filter's callers, our Package.swift lines, and that no other upstream file changed.
+4. Set `Upstream.version`. Run `Darbar/check-patch.sh` (no argument): it checks our patched lines in both files, the
+   loopback filter's callers, the doors' listeners, our Package.swift lines, and that no other upstream file changed.
 5. `swift build -c release --product DarbarScreenHost`. Usual breaks: `StreamCoordinator.init`, `RemoteAccess`
    callbacks, `HostStatusSnapshot`/`RemoteStatus` fields.
 6. Read the diff of `Sources/SillHost/HostConfig.swift`: a new knob keeps upstream's default unless it uses private API
@@ -70,4 +112,5 @@ someone else). Fix the SDK version with `vtool` as `Scripts/make-app.sh:97-100` 
    `AppDelegate.swift`: that is the wiring `ScreenHost` and our `AppDelegate` copy. Mirror new `Packaging/Info.plist`
    keys into the bundle script.
 7. WebRTC: move the pin only on purpose, together with ScreenKit's pin in darbar-app (both sides should run the same).
-8. Smoke test: our host + App Store Sill at home; our host + Darbar's Screen over WebRTC.
+8. Smoke test: our host + Darbar's Screen over WebRTC; `lsof` shows only `127.0.0.1:7455`; `dns-sd -B _sill._tcp`
+   does not list this Mac.

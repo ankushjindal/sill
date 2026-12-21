@@ -27,7 +27,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             print("Another Darbar Screen answers on \(ScreenPaths.socket); this copy quits.")
             exit(0)
         } catch {
-            // The host still runs (the phone's Sill app can pair by QR at home); Darbar.app and the runner can't reach it.
+            // The host still runs, but with no home door and the remote door on 127.0.0.1 alone, nothing reaches it
+            // until a restart gets the socket back: the runner can't hand it offers, Darbar.app can't see it.
             print("Control socket unavailable: \(error).")
         }
         // Signals (the keeper's SIGTERM is "Screen off"): the streamed window home and the display gone, then exit with

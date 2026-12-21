@@ -8,9 +8,9 @@ struct ScreenStatus: Encodable, Equatable {
     struct Permissions: Encodable, Equatable {
         var screenRecording: Bool
         var accessibility: Bool
-        /// The listener waits for a usable network, which is how a Local Network denial shows (macOS has no
-        /// check API; sill:Sources/SillHost/HostStatus.swift:23-24). The relay arrives on loopback and does not
-        /// need it; Bonjour at home does.
+        /// The home listener waits for a usable network, which is how a Local Network denial shows (macOS has no
+        /// check API; sill:Sources/SillHost/HostStatus.swift:23-24). Darbar Screen has no home listener (H3), so
+        /// this stays false; WebRTC's LAN candidates are what would need Local Network.
         var localNetworkLikelyBlocked: Bool
         /// A Screen Recording request was made: the grant reaches ScreenCaptureKit only in a new process
         /// (sill:Sources/SillMenuBar/Permissions.swift:20-22).
@@ -45,9 +45,11 @@ struct ScreenStatus: Encodable, Equatable {
     var connected: Int
     /// Every connected device is away, so the away quality runs (always so through the relay).
     var away: Bool
-    /// "starting" | "registering" | "advertising" | "notAdvertised" | "waiting" | "failed": the home listener.
+    /// "starting" | "registering" | "advertising" | "notAdvertised" | "waiting" | "failed": the home listener's state.
+    /// Darbar Screen has none (StreamServer's DarbarDoors), so "starting" is the normal value.
     var network: String
-    /// "team" or "identifier": how strictly the pairing verbs check their caller (CallerCheck).
+    /// "team", "identifier" (no team, DARBAR_SCREEN_KEEPER=dev) or "refused" (no team: pairing and quit are refused):
+    /// how the pairing verbs check their caller (CallerCheck).
     var callerCheck: String
 }
 
@@ -66,7 +68,8 @@ struct HubOffer: Encodable {
 /// One answer line on the control socket. Every answer carries `t` (the runner reads it) and `ok` (Darbar.app reads it);
 /// a failure carries the reason as both `why` and `error`. Shapes (plans/4.2-runner/screen-beta4-plan.md, "Contract notes"):
 /// `{"t":"answer","ok":true,"sid","answer"}`, `{"t":"pairing","ok":true,"offer":{…}}`, `{"t":"ok","ok":true}`,
-/// `{"t":"error","ok":false,"why","error"}`. The status line is `ScreenStatus` itself (`ScreenStatus.line()`).
+/// `{"t":"ok","ok":true,"removed":N}` (forgetAll, forget), `{"t":"error","ok":false,"why","error"}`. The status line is
+/// `ScreenStatus` itself (`ScreenStatus.line()`).
 struct ControlAnswer: Encodable {
     var t: String
     var ok: Bool
@@ -75,6 +78,8 @@ struct ControlAnswer: Encodable {
     var sid: String?
     var answer: String?
     var offer: HubOffer?
+    /// Paired devices removed by `forgetAll` or `forget`.
+    var removed: Int?
 
     init(t: String, ok: Bool) {
         self.t = t
@@ -94,6 +99,12 @@ struct ControlAnswer: Encodable {
         var a = ControlAnswer(t: "answer", ok: true)
         a.sid = sid
         a.answer = sdp
+        return a
+    }
+
+    static func forgot(_ removed: Int) -> ControlAnswer {
+        var a = ControlAnswer(t: "ok", ok: true)
+        a.removed = removed
         return a
     }
 

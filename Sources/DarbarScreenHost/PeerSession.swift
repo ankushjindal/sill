@@ -32,6 +32,15 @@ final class PeerSession: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDele
     static let openWait: Double = 30
     /// One read from the TCP side, one data channel message: well under SCTP's message limit.
     static let readChunk = 64 * 1024
+    /// Phone → Mac bounds (review L4). A data channel can't be paused from this side, so past these the session ends:
+    /// bytes handed to the TCP side and not yet taken, and bytes held before the TCP side exists.
+    static let maxPendingToMac: UInt64 = 4 * 1024 * 1024
+    static let maxEarly = 256 * 1024
+    /// No byte either way this long, once the channel is open, ends the session; so does its whole length passing
+    /// `longest` (the plan's 120 s and 12 h). Sill's own link keepalives count as bytes, so only a dead link idles.
+    static let idleLimit: Double = 120
+    static let longest: Double = 12 * 60 * 60
+    static let watchEvery: Double = 10
 
     let sid: String
     private let port: UInt16
@@ -39,8 +48,13 @@ final class PeerSession: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDele
     private var peer: RTCPeerConnection?
     private var channel: RTCDataChannel?
     private var tcp: NWConnection?
-    /// Messages from the phone that came before the TCP side existed.
+    /// Messages from the phone that came before the TCP side existed, and their size.
     private var early: [Data] = []
+    private var earlyBytes = 0
+    /// Phone → Mac bytes given to `tcp.send` whose completion has not come yet.
+    private var pendingToMac: UInt64 = 0
+    /// When a byte last moved either way (uptime, ns).
+    private var lastByteAt = DispatchTime.now().uptimeNanoseconds
     private var reply: (@Sendable (Outcome) -> Void)?
     private var answered = false
     private var opened = false
@@ -74,7 +88,10 @@ final class PeerSession: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDele
                 return
             }
             self.peer = peer
-            peer.setRemoteDescription(RTCSessionDescription(type: .offer, sdp: offer)) { [weak self] error in
+            // Review L8: never let the phone's offer point this Mac's ICE checks at itself.
+            let (cleaned, dropped) = Self.withoutLocalCandidates(offer)
+            if dropped > 0 { print("Screen session \(sid.prefix(8)): dropped \(dropped) loopback, link-local, unspecified or named candidate\(dropped == 1 ? "" : "s") from the offer.") }
+            peer.setRemoteDescription(RTCSessionDescription(type: .offer, sdp: cleaned)) { [weak self] error in
                 guard let self else { return }
                 self.queue.async {
                     if let error { self.end("the phone’s offer was refused: \(error.localizedDescription)"); return }
@@ -151,8 +168,27 @@ final class PeerSession: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDele
             }
         }
         connection.start(queue: queue)
-        for data in early { sendToMac(data) }
+        let held = early
         early = []
+        earlyBytes = 0
+        for data in held { sendToMac(data) }
+        lastByteAt = DispatchTime.now().uptimeNanoseconds
+        watch()
+    }
+
+    /// Queue only. Every `watchEvery` seconds while the session lasts: the idle limit and the longest session.
+    private func watch() {
+        queue.asyncAfter(deadline: .now() + Self.watchEvery) { [weak self] in
+            guard let self, !self.ended else { return }
+            let idle = Double(DispatchTime.now().uptimeNanoseconds &- self.lastByteAt) / 1_000_000_000
+            if idle >= Self.idleLimit {
+                self.finish("idle: no byte either way for \(Int(Self.idleLimit)) s")
+            } else if Date().timeIntervalSince(self.began) >= Self.longest {
+                self.finish("the longest session (\(Int(Self.longest / 3600)) h) ran out")
+            } else {
+                self.watch()
+            }
+        }
     }
 
     /// Queue only. Mac → phone, one read at a time, paused while the channel is backed up.
@@ -170,6 +206,7 @@ final class PeerSession: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDele
                     return
                 }
                 self.bytesToPhone += UInt64(data.count)
+                self.lastByteAt = DispatchTime.now().uptimeNanoseconds
             }
             if isComplete { self.end("the host closed the connection"); return }
             if let error { self.end("reading from the host: \(error.localizedDescription)"); return }
@@ -193,13 +230,32 @@ final class PeerSession: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDele
         readTCP()
     }
 
-    /// Queue only. Phone → Mac.
+    /// Queue only. Phone → Mac. Bounded (review L4): the channel can't be told to wait, so a phone that sends faster
+    /// than the host reads, or a lot before the TCP side is up, ends the session instead of growing this process.
     private func sendToMac(_ data: Data) {
-        guard let tcp else { early.append(data); return }
-        bytesToMac += UInt64(data.count)
+        guard !ended else { return }
+        lastByteAt = DispatchTime.now().uptimeNanoseconds
+        guard let tcp else {
+            earlyBytes += data.count
+            guard earlyBytes <= Self.maxEarly else {
+                finish("the phone sent over \(Self.maxEarly / 1024) KiB before the host’s connection was up")
+                return
+            }
+            early.append(data)
+            return
+        }
+        let size = UInt64(data.count)
+        pendingToMac += size
+        guard pendingToMac <= Self.maxPendingToMac else {
+            finish("the phone sent faster than the host reads (over \(Self.maxPendingToMac / 1024 / 1024) MiB waiting)")
+            return
+        }
+        bytesToMac += size
+        // The completion comes on the connection's queue, which is `queue` (channelOpened).
         tcp.send(content: data, completion: .contentProcessed { [weak self] error in
-            guard let self, let error else { return }
-            self.end("writing to the host: \(error.localizedDescription)")
+            guard let self else { return }
+            self.pendingToMac -= min(self.pendingToMac, size)
+            if let error { self.finish("writing to the host: \(error.localizedDescription)") }
         })
     }
 
@@ -223,6 +279,7 @@ final class PeerSession: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDele
         peer?.close()
         peer = nil
         early = []
+        earlyBytes = 0
         let seconds = Int(Date().timeIntervalSince(began))
         print("Screen session \(sid.prefix(8)) ended after \(seconds) s, \(bytesToMac) bytes to the Mac, \(bytesToPhone) to the phone: \(why).")
         onEnd?(self, why)
@@ -285,6 +342,61 @@ final class PeerSession: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDele
 
     func dataChannel(_ dataChannel: RTCDataChannel, didChangeBufferedAmount amount: UInt64) {
         queue.async { [self] in resumeIfDrained() }
+    }
+
+    // MARK: The offer's candidates (review L8)
+
+    /// The offer without the `a=candidate` lines whose address is loopback, link-local, unspecified or multicast, or is
+    /// not an IP literal at all (an mDNS name could resolve to anything; ScreenKit's native WebRTC sends none), so the
+    /// phone can't aim this Mac's connectivity checks at the Mac's own ports. A malformed candidate line goes too.
+    /// Lines are split on any line end ("\r\n" is one Character) and joined with SDP's "\r\n".
+    static func withoutLocalCandidates(_ sdp: String) -> (sdp: String, dropped: Int) {
+        var kept: [Substring] = []
+        var dropped = 0
+        for line in sdp.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline) {
+            if line.hasPrefix("a=candidate:"), !usableCandidate(line) {
+                dropped += 1
+                continue
+            }
+            kept.append(line)
+        }
+        return (kept.joined(separator: "\r\n"), dropped)
+    }
+
+    /// `a=candidate:<foundation> <component> <transport> <priority> <address> <port> typ <type> …` (RFC 8839 §5.1).
+    static func usableCandidate(_ line: Substring) -> Bool {
+        let fields = line.split(separator: " ", omittingEmptySubsequences: true)
+        guard fields.count >= 8, fields[6] == "typ" else { return false }
+        return usableAddress(String(fields[4]))
+    }
+
+    /// An IPv4 or IPv6 literal (a zone after "%" ignored) that is not loopback, link-local, unspecified or multicast,
+    /// IPv4-mapped and -compatible IPv6 judged by their IPv4 part.
+    static func usableAddress(_ text: String) -> Bool {
+        let host = String(text.split(separator: "%", maxSplits: 1, omittingEmptySubsequences: false).first ?? "")
+        var v4 = in_addr()
+        if inet_pton(AF_INET, host, &v4) == 1 {
+            return usableIPv4(withUnsafeBytes(of: v4) { Array($0) })
+        }
+        var v6 = in6_addr()
+        guard inet_pton(AF_INET6, host, &v6) == 1 else { return false }
+        let b = withUnsafeBytes(of: v6) { Array($0) }
+        guard b.count == 16 else { return false }
+        if b[0..<10].allSatisfy({ $0 == 0 }) && ((b[10] == 0xff && b[11] == 0xff) || (b[10] == 0 && b[11] == 0)) {
+            if b[10] == 0 && b[11..<15].allSatisfy({ $0 == 0 }) { return false }       // :: and ::1 (and ::0.0.0.x)
+            return usableIPv4(Array(b[12..<16]))
+        }
+        if b[0] == 0xfe && (b[1] & 0xc0) == 0x80 { return false }                    // fe80::/10, link-local
+        if b[0] == 0xff { return false }                                            // multicast
+        return true
+    }
+
+    static func usableIPv4(_ b: [UInt8]) -> Bool {
+        guard b.count == 4 else { return false }
+        if b[0] == 0 || b[0] == 127 { return false }                                // 0.0.0.0/8, loopback
+        if b[0] == 169 && b[1] == 254 { return false }                              // link-local
+        if b[0] >= 224 { return false }                                             // multicast, reserved, broadcast
+        return true
     }
 
     // MARK: ICE servers

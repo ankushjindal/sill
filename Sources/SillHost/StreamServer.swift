@@ -2,6 +2,16 @@ import Foundation
 import Network
 import StreamProtocol
 
+// Modified for Darbar: Darbar Screen (Sources/DarbarScreenHost, DARBAR.md) sets `localOnly` before it makes its
+// coordinator. The home door then has no listener at all (`.closed`: no LAN door, no Bonjour), and the remote door
+// listens on 127.0.0.1 alone through the TEST ONLY loopback path (`loopbackOnly`, RemoteServer.startListener).
+// Every Darbar Screen session reaches this Mac as a WebRTC data channel that Darbar Screen itself pipes to
+// 127.0.0.1. Nothing else sets it; it only ever narrows who can reach a door. Darbar/check-patch.sh pins these lines.
+package enum DarbarDoors {
+    nonisolated(unsafe) package static var localOnly = false
+    static let homeClosed = "Darbar Screen keeps no home door (every session comes to the remote door on 127.0.0.1)"
+}
+
 /// Advertises _sill._tcp over Bonjour and pushes messages to every connected client.
 /// Slow clients drop delta frames rather than building a queue (that queue is latency).
 ///
@@ -453,7 +463,7 @@ final class StreamServer {
     /// for its test registration (SILL_TEST_SERVICE_TYPE, above). `home`: how the home door speaks.
     /// `testHooks`: false for Sill.app's own executable, which honours no TEST ONLY hook that bears
     /// on who gets in (docs/home-pairing-plan.md §4.3).
-    init(serviceType: String = "_sill._tcp", advertise: Bool = true, home: HomeDoorMode = .plain, testHooks: Bool = true) throws {
+    init(serviceType: String = "_sill._tcp", advertise: Bool = true, home homeAsked: HomeDoorMode = .plain, testHooks: Bool = true) throws {   // Modified for Darbar: homeAsked
         let queue = DispatchQueue(label: "sill.net", qos: .userInteractive)
         self.queue = queue
         let test = DoorPolicy.isTestHost(advertises: advertise, bundled: !testHooks)
@@ -472,6 +482,7 @@ final class StreamServer {
         }
         testHost = test
         (deviceFloor, testGoodbye) = Self.gateSettings(testHost: test)
+        let home: HomeDoorMode = DarbarDoors.localOnly ? .closed(DarbarDoors.homeClosed) : homeAsked   // Modified for Darbar
         homeMode = home
         var door: Door?
         if case .tls(let t) = home { door = Door(.home, queue: queue, identity: t.identity, trust: t.trust, testHost: test) }
@@ -527,7 +538,7 @@ final class StreamServer {
     }()
 
     /// Both doors listen on 127.0.0.1 alone: a test host with SILL_TEST_LOOPBACK=1.
-    var loopbackOnly: Bool { testHost && Self.testLoopback }
+    var loopbackOnly: Bool { (testHost && Self.testLoopback) || DarbarDoors.localOnly }   // Modified for Darbar: DarbarDoors
 
     /// TEST ONLY: SILL_TEST_SWAP_FAIL (see the type's doc comment). Read once; "port" or "all".
     private static let testSwapFail: String? = ProcessInfo.processInfo.environment["SILL_TEST_SWAP_FAIL"]

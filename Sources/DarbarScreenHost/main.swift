@@ -9,6 +9,14 @@ setvbuf(stdout, nil, _IOLBF, 0)
 // A write to a closed pipe (a socket client that went away) must not end the host.
 signal(SIGPIPE, SIG_IGN)
 
+// `--forget-identity` (Darbar's uninstall, review M2; ForgetIdentity.swift): delete this Mac's Sill identity and trust
+// list from the keychain, then exit. It runs whoever starts it (it only ever takes access away) and binds nothing.
+if CommandLine.arguments.dropFirst().contains("--forget-identity") {
+    HostLog.shared.configure(keepLines: 0, fileURL: ScreenPaths.logFile)
+    let group = MainActor.assumeIsolated { ScreenHost.entitledKeychainAccessGroup() }
+    exit(ForgetIdentity.run(accessGroup: group))
+}
+
 // Only a kept copy runs (plans/4.2-runner/screen-beta4-plan.md, "Who keeps the host", item 1): the launcher sets
 // DARBAR_SCREEN_KEEPER=launcher, the own login item `own-login`. Opened any other way (Finder, LaunchServices,
 // macOS's "Quit & Reopen" after a grant), exit 0 at once, before binding anything: the keeper starts the kept one

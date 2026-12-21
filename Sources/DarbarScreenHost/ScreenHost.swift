@@ -78,11 +78,19 @@ final class ScreenHost {
         watchGrant()
         Task { @MainActor in
             do {
-                // The identity before the coordinator: its TXT record and the TLS home door use it (AppModel.swift:141-145).
+                // The identity before the coordinator: the remote door uses it (AppModel.swift:141-145).
                 let remote = makeRemoteAccess()
                 madeRemote = remote
                 // Require pairing as the identity store keeps it, never from defaults or arguments (AppModel.swift:282-294).
                 config.requirePairing = remote.storedRequirePairing()
+                // Both doors stay on this Mac (review H3): no home door and no Bonjour, the remote door on
+                // 127.0.0.1 alone. Every session arrives through a PeerSession's pipe to 127.0.0.1, so nothing on
+                // the LAN or the tailnet can reach Sill’s doors. Our patch in sill:Sources/SillHost/StreamServer.swift
+                // (DarbarDoors), pinned by Darbar/check-patch.sh.
+                DarbarDoors.localOnly = true
+                // homePairing stays true although the patch closes the home door whatever it asks: false would ask
+                // for the plain home door (plain TCP, no TLS, no pairing: the CLI's), so if the patch were ever
+                // lost the fallback is Sill.app's paired TLS door, never an open one.
                 // testHooks false: no SILL_TEST_… hook about who gets in (StreamCoordinator.swift:395-402).
                 // hostVersion: the upstream version, never Darbar's (Upstream.swift).
                 let c = try StreamCoordinator(config: config, synthetic: false, appKitLoop: true, remote: remote,
@@ -104,8 +112,13 @@ final class ScreenHost {
                 Stats.shared.startPrinting()
                 let door: String = config.remoteAccess ? "on, port \(config.remotePort)" : "off"
                 let scale: String = config.awayCaptureScale >= 1.5 ? "Retina" : "points"
-                let check: String = CallerCheck.ownTeam == nil ? "identifier only (no team: a test build)" : "team and identifier"
-                print("Darbar Screen (Sill \(Upstream.version)) running from \(Bundle.main.bundlePath); remote door \(door); away quality \(HostConfig.mbps(config.awayBitrate)) Mbps at \(scale); pairing callers checked by \(check).")
+                let check: String
+                switch CallerCheck.mode {
+                case "team": check = "pairing callers checked by team and identifier"
+                case "identifier": check = "pairing callers checked by identifier only (no team, DARBAR_SCREEN_KEEPER=dev)"
+                default: check = "pairing and quit refused (no team signature: an ad hoc build)"
+                }
+                print("Darbar Screen (Sill \(Upstream.version)) running from \(Bundle.main.bundlePath); remote door \(door), on 127.0.0.1 only; no home door; away quality \(HostConfig.mbps(config.awayBitrate)) Mbps at \(scale); \(check).")
             } catch {
                 startupError = "\(error)"
                 print("Darbar Screen couldn’t start: \(error)")
@@ -259,6 +272,10 @@ final class ScreenHost {
         case "showDevices":
             showDevices()
             client.send(ControlAnswer.done.line())
+        case "forgetAll":
+            forgetAll(client)
+        case "forget":
+            forget(client, request["device"] as? String)
         case "showPairing":
             guard client.trusted else { return refuse(client, verb) }
             client.send((openPairing().map(ControlAnswer.failed) ?? ControlAnswer.done).line())
@@ -351,8 +368,79 @@ final class ScreenHost {
     }
 
     private func refuse(_ client: ControlClient, _ verb: String) {
+        guard CallerCheck.answersPairingVerbs else {
+            print("Refused \(verb) from pid \(client.pid): this Darbar Screen has no team signature (an ad hoc build).")
+            client.send(ControlAnswer.failed("This Darbar Screen is an ad hoc build with no team signature, so it refuses \(verb). DARBAR_SCREEN_KEEPER=dev allows it for a test.").line())
+            return
+        }
         print("Refused \(verb) from pid \(client.pid): its code signature isn’t Darbar.app’s (\(CallerCheck.mode) check).")
         client.send(ControlAnswer.failed("Only Darbar.app may ask for \(verb).").line())
+    }
+
+    // MARK: Forgetting phones (review M1)
+
+    /// `{"t":"forgetAll"}`: every paired device leaves the trust list (the keychain first, as the Devices window's
+    /// Remove does, RemoteAccess.swift:465-484), an open pairing window closes, and every Screen session ends. A phone
+    /// then pairs again from a window opened on this Mac. Asked by the runner when a door device or a person is revoked,
+    /// or by Darbar.app. Any process of this user may ask (the socket is 0600 and the peer's uid is checked): forgetting
+    /// only takes access away, and the runner is bun, which no code-signature check can tell from an agent's bun.
+    private func forgetAll(_ client: ControlClient) {
+        guard let remote = coordinator?.remote else {
+            client.send(ControlAnswer.failed(startupError ?? "Darbar Screen is still starting.").line())
+            return
+        }
+        remote.cancelPairing()
+        var removed = 0
+        var problem: String?
+        // The snapshot names devices by fingerprint; a device paired while this runs shows up in the next pass.
+        for _ in 0..<3 {
+            let ids = snapshot.remote?.paired.map(\.id) ?? []
+            if ids.isEmpty, remote.pairedPrefixes.isEmpty { break }
+            for id in ids {
+                if let why = remote.remove(fingerprint: id) { problem = why } else { removed += 1 }
+            }
+            if problem != nil { break }
+        }
+        // Sessions still in TLS or pairing (not admitted, so no Remove reached them) end too.
+        let live = Array(sessions.values)
+        for session in live { session.end("every phone was forgotten") }
+        if problem == nil, !remote.pairedPrefixes.isEmpty { problem = "a device is still paired" }
+        print("Forget all phones (pid \(client.pid)): \(removed) removed, \(live.count) session\(live.count == 1 ? "" : "s") ended\(problem.map { "; not done: \($0)" } ?? "").")
+        if let problem {
+            client.send(ControlAnswer.failed("Not every phone was forgotten: \(problem).").line())
+        } else {
+            client.send(ControlAnswer.forgot(removed).line())
+        }
+    }
+
+    /// `{"t":"forget","device":"<fingerprint>"}`: one paired device leaves the trust list; its sessions get Sill's
+    /// "removed" goodbye, which closes their pipes. The id is the device key's fingerprint, base64url of the SHA-256 of
+    /// its SubjectPublicKeyInfo (sill:Sources/SillHost/HostIdentity.swift:9-10): the Sill client on the phone knows its
+    /// own. An id that is not paired answers `removed: 0`. Same callers as `forgetAll`.
+    private func forget(_ client: ControlClient, _ device: String?) {
+        guard let device, Self.validFingerprint(device) else {
+            client.send(ControlAnswer.failed("forget needs \"device\": a paired device's fingerprint (base64url, 43 characters).").line())
+            return
+        }
+        guard let remote = coordinator?.remote else {
+            client.send(ControlAnswer.failed(startupError ?? "Darbar Screen is still starting.").line())
+            return
+        }
+        guard snapshot.remote?.paired.contains(where: { $0.id == device }) == true else {
+            client.send(ControlAnswer.forgot(0).line())
+            return
+        }
+        if let why = remote.remove(fingerprint: device) {
+            client.send(ControlAnswer.failed("The device is still paired: \(why).").line())
+            return
+        }
+        print("Forgot one paired device (pid \(client.pid)).")
+        client.send(ControlAnswer.forgot(1).line())
+    }
+
+    /// 32 bytes in base64url without padding: 43 of [A-Za-z0-9_-].
+    static func validFingerprint(_ id: String) -> Bool {
+        id.count == 43 && id.unicodeScalars.allSatisfy { $0.isASCII && (CharacterSet.alphanumerics.contains($0) || $0 == "-" || $0 == "_") }
     }
 
     // MARK: Pairing
