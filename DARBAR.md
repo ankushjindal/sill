@@ -14,7 +14,7 @@ Upstream files (each marked "Modified for Darbar"):
 | File | Change |
 |---|---|
 | `Package.swift` | the `DarbarScreenHost` product and executable target; the WebRTC package (`stasel/WebRTC`, exact `159.0.0`) as a dependency of that target only |
-| `iOSClient/StreamClient+Remote.swift` | one line: `keepsLoopback` is also true when the app sets the `UserDefaults` bool `Darbar.screenRelay`, so a release build keeps and dials 127.0.0.1 (ScreenKit's local listener). DEBUG builds were already true |
+| `iOSClient/StreamClient+Remote.swift` | `keepsLoopback` is also true when the app sets the `UserDefaults` bool `Darbar.screenRelay`, so a release build keeps and dials 127.0.0.1 (ScreenKit's local listener). DEBUG builds were already true. 4.2.1 (22 Dec): a Mac that refuses this device's key on a remote dial is marked `revoked`, as after its goodbye `removed`, and `dialSaved` never dials a revoked record; `PairingProblem.noWindow`, for a pairing window that could not be reached for a reason this device can't tell |
 | `Sources/SillHost/StreamServer.swift` | `DarbarDoors.localOnly` (a `package` switch only Darbar Screen sets, before its coordinator): the home door becomes `.closed` (no listener, so no LAN door and no Bonjour) and `loopbackOnly` is true, so the remote door listens on 127.0.0.1 alone through upstream's TEST ONLY loopback path (`RemoteServer.startListener`). Three marked lines and the small enum at the top. It only narrows who reaches a door (review H3) |
 
 Our own files:

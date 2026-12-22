@@ -30,6 +30,9 @@ enum PairingProblem: Equatable {
     case codeTypo
     case wrongCode(triesLeft: Int)
     case notPairing(String)
+    /// Modified for Darbar: the pairing window could not be reached, and nothing says why (the door closed before a word: a
+    /// Mac that is pairing but holds this source off looks the same from here as one with no window). Never "isn’t pairing"
+    case noWindow(String)
     case stopped(String)
     case expired
     case proofFailed(String)
@@ -59,7 +62,7 @@ enum PairingProblem: Equatable {
         switch self {
         case .address, .zone, .nothingAnswered, .notSill, .localNetwork: return .address
         case .codeLength, .codeTypo, .wrongCode, .expired, .stopped, .homeStopped, .homeExpired, .homeClosed: return .code
-        case .notPairing, .proofFailed, .notALink, .noKey, .homeProofFailed, .homeNoAnswer, .proofFailedOverStream, .noAnswerOverStream,
+        case .notPairing, .noWindow, .proofFailed, .notALink, .noKey, .homeProofFailed, .homeNoAnswer, .proofFailedOverStream, .noAnswerOverStream,
              .macSaid:
             return .card
         }
@@ -75,6 +78,7 @@ enum PairingProblem: Equatable {
             // A no-break space keeps the count with its word when the line wraps ("4 / tries left").
             return "That code didn’t work. Check the code on your Mac. \(left)\u{00A0}tr\(left == 1 ? "y" : "ies") left."
         case .notPairing(let mac): return "\(mac) isn’t pairing right now. On your Mac, choose Pair iPhone or iPad… first."
+        case .noWindow(let mac): return "Couldn’t reach the pairing window on \(mac). Choose Pair iPhone or iPad… on your Mac for a new code."
         case .stopped(let mac):
             return "\(mac) stopped pairing after too many wrong codes. Choose Pair iPhone or iPad… on your Mac for a new code."
         case .expired: return "This code expired. Choose Pair iPhone or iPad… on your Mac for a new one."
@@ -357,6 +361,14 @@ extension StreamClient {
     func dialSaved(_ macID: String, why: DialReason) {
         guard let mac = savedMac(macID), let pin = mac.fingerprintData else { return }
         let name = displayName(macID)
+        // Modified for Darbar: a Mac that has removed this device is never dialed: it refuses every dial until this device is
+        // paired again (the new pairing's record replaces this one)
+        if mac.revoked == true {
+            cancelRemoteDial()
+            if reconnect?.macID == macID { reconnect = nil }
+            status = RemoteCopy.dialFailure(.revoked, mac: name, candidate: nil, vpnName: nil, device: Self.deviceWord)
+            return
+        }
         guard let identity = DeviceIdentity.existing() else {
             status = "This \(Self.deviceWord) has no key for \(name). Pair it again."
             return
@@ -508,6 +520,17 @@ extension StreamClient {
         #if DEBUG
         print("remote: dial of \(name) failed: \(failure)\(candidate.map { " (\($0.key)\($0.remembered ? ", remembered" : ""))" } ?? ""): “\(words)”")
         #endif
+        // Modified for Darbar: refused by the Mac's own word (its key was checked first): this device was removed there. Kept
+        // on the record as a goodbye "removed" is, so nothing dials it again and the screen offers to pair again. Not by the
+        // dial right after a pairing, which the next tap settles
+        if failure == .revoked, why != .afterPairing, let next = SavedMacs.revoking(macID, in: savedMacs) {
+            savedMacs = next
+            persistSavedMacs()
+            if reconnect?.macID == macID { reconnect = nil }
+            status = words
+            discoveryChanged()
+            return
+        }
         switch why {
         case .automatic:
             guard var r = reconnect, r.macID == macID else { return }
@@ -1036,9 +1059,12 @@ extension StreamClient {
                 self.pairingDial = nil
                 let host = failed.candidate?.display ?? shown
                 switch failed.failure {
-                case .refused, .revoked:
-                    // Nothing listening (Remote Access off and no pairing window), or a door that
-                    // turned the pairing away in its handshake.
+                case .refused:
+                    // Nothing listening (Remote Access off and no pairing window), or a door that closed before a
+                    // word. Modified for Darbar: from here that is not "isn’t pairing"
+                    self.pairing = .failed(.noWindow(macName ?? "the Mac at \(host)"))
+                case .revoked:
+                    // A door that turned the pairing away in its handshake: no window is open.
                     self.pairing = .failed(.notPairing(macName ?? "The Mac at \(host)"))
                 case .notSill, .wrongMac: self.pairing = .failed(.notSill(host))
                 case .localNetwork: self.pairing = .failed(.localNetwork(host))
@@ -1123,8 +1149,8 @@ extension StreamClient {
         case PairResult.code?: return .wrongCode(triesLeft: max(0, r.triesLeft ?? 0))
         case PairResult.expired?: return .expired
         case PairResult.stopped?: return .stopped(mac)
-        case PairResult.busy?: return .notPairing(mac)
-        default: return .notPairing(mac)       // "closed", or a reason this build does not know
+        case PairResult.closed?: return .notPairing(mac)
+        default: return .noWindow(mac)         // "busy" twice, or a reason this build does not know (Modified for Darbar)
         }
     }
 
