@@ -4,6 +4,13 @@ import Network
 import WebRTC
 
 let times = Int(CommandLine.arguments.dropFirst().first ?? "") ?? 200
+/// Threads that only take the processor, so that others wait for their turn.
+let busy = Int(CommandLine.arguments.dropFirst(2).first ?? "") ?? 0
+for _ in 0..<busy {
+    let t = Thread { var x = 1.0; while true { x = (x * 1.0000001).truncatingRemainder(dividingBy: 1e6); if x < 0 { print(x) } } }
+    t.qualityOfService = .userInteractive
+    t.start()
+}
 _ = RTCInitializeSSL()
 let factory = RTCPeerConnectionFactory()
 
@@ -75,5 +82,5 @@ for i in 1...times {
     mac.end("test over")
     phone.dc.delegate = nil; phone.pc.close()
 }
-print("RESULT \(times) sessions: \(lost) lost the first message, \(never) never opened")
+print("RESULT \(times) sessions, \(busy) busy threads: \(lost) lost the first message, \(never) never opened")
 exit(lost == 0 && never == 0 ? 0 : 1)

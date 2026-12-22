@@ -60,6 +60,8 @@ final class PeerSession: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDele
     private var opened = false
     private var ended = false
     private var paused = false
+    /// The kinds of address the link runs over ("host–host", "srflx–relay"): never an address.
+    private var path = "?"
     private var bytesToMac: UInt64 = 0
     private var bytesToPhone: UInt64 = 0
     private let began = Date()
@@ -150,6 +152,12 @@ final class PeerSession: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDele
     private func channelOpened() {
         guard !opened, !ended, let port = NWEndpoint.Port(rawValue: port) else { return }
         opened = true
+        print("Screen session \(sid.prefix(8)) open after \(Int(Date().timeIntervalSince(began) * 1000)) ms, \(path).")
+        // Its first byte is the phone's TLS hello, and comes at once: said when it does not.
+        queue.asyncAfter(deadline: .now() + 3) { [weak self] in
+            guard let self, !self.ended, self.bytesToMac == 0, self.early.isEmpty else { return }
+            print("Screen session \(self.sid.prefix(8)): open for 3 s, and nothing from the phone yet (\(self.path)).")
+        }
         let connection = NWConnection(host: NWEndpoint.Host("127.0.0.1"), port: port, using: .tcp)
         tcp = connection
         connection.stateUpdateHandler = { [weak self] state in
@@ -283,7 +291,7 @@ final class PeerSession: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDele
         early = []
         earlyBytes = 0
         let seconds = Int(Date().timeIntervalSince(began))
-        print("Screen session \(sid.prefix(8)) ended after \(seconds) s, \(bytesToMac) bytes to the Mac, \(bytesToPhone) to the phone: \(why).")
+        print("Screen session \(sid.prefix(8)) ended after \(seconds) s, \(bytesToMac) bytes to the Mac, \(bytesToPhone) to the phone, \(path): \(why).")
         onEnd?(self, why)
         onEnd = nil
     }
@@ -322,6 +330,24 @@ final class PeerSession: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDele
         // until they gave up (Ankush, 22 Dec 2:31 PM IST: "0 bytes to the Mac" for 12 s). After the block above, so its
         // messages find `channel` set. The phone also waits for "ready" (channelOpened).
         dataChannel.delegate = self
+    }
+
+    /// WebRTC chose a pair of addresses, or another one: its kinds for the log.
+    func peerConnection(_ peerConnection: RTCPeerConnection, didChangeLocalCandidate local: RTCIceCandidate,
+                        remoteCandidate remote: RTCIceCandidate, lastReceivedMs lastDataReceivedMs: Int32, changeReason reason: String) {
+        let kinds = Self.kind(local.sdp) + "–" + Self.kind(remote.sdp)
+        queue.async { [self] in
+            guard !ended, path != kinds else { return }
+            if opened { print("Screen session \(sid.prefix(8)): now over \(kinds) (it was \(path)).") }
+            path = kinds
+        }
+    }
+
+    /// "… typ srflx raddr …" → "srflx"
+    private static func kind(_ sdp: String) -> String {
+        let w = sdp.split(separator: " ")
+        guard let i = w.firstIndex(of: "typ"), i + 1 < w.count else { return "?" }
+        return String(w[i + 1])
     }
 
     // MARK: RTCDataChannelDelegate
