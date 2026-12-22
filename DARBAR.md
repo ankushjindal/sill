@@ -32,6 +32,7 @@ Our own files:
 | `ControlServer.swift`, `CallerCheck.swift` | `~/Darbar/.runner/screen-ctl/ctl.sock` (dir 0700, socket 0600), JSON lines; the code-signature check for `showPairing`, `offerForHub`, `pairHere`, `pairState`, `pairCancel`, `devices`, `quit` (refused outright by a build with no team, unless `DARBAR_SCREEN_KEEPER=dev`) |
 | `ForgetIdentity.swift` | `DarbarScreenHost --forget-identity`: deletes this Mac's Sill identity and trust list from the keychain (below), for Darbar's uninstall |
 | `ScreenStatus.swift` | the status and answer lines |
+| `ControlPermission.swift` | the permission to click and type, by its name on this macOS, and whether it covers every app (macOS 27.3 split it). Untried on a 27.3 Mac |
 | `PairWindow.swift`, `PermissionsWindow.swift`, `DevicesWindow.swift` | the three small windows (AppKit, no SwiftUI) |
 | `Upstream.swift`, `Log.swift` | the upstream version; log to `~/Library/Logs/Darbar/Screen.log` |
 | `Darbar/check-patch.sh` | fails when our patches or the upstream lines they rest on move (below) |

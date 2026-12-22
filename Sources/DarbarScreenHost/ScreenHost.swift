@@ -176,7 +176,7 @@ final class ScreenHost {
         ScreenStatus.make(snapshot: snapshot, hasCoordinator: coordinator != nil, startupError: startupError,
                           identityProblem: remote?.identityProblem, configuredPort: config.remotePort,
                           restartSuggested: restartSuggested, screenRecording: CGPreflightScreenCaptureAccess(),
-                          accessibility: AXIsProcessTrusted(), sessions: sessions.count)
+                          control: ControlPermission.now, sessions: sessions.count)
     }
 
     /// Re-reads after every change of the host's snapshot: observation fires once, before the change lands, so
@@ -540,16 +540,18 @@ final class ScreenHost {
         statusChanged()
     }
 
-    /// The system's alert once, then the Accessibility pane; a grant takes effect at once (Permissions.swift:61-72).
+    /// The system's alert once, then the pane; a grant takes effect at once (Permissions.swift:61-72). On macOS 27.3 the
+    /// person has to add Darbar Screen to the list there, so the pane opens the first time too, and again while only some
+    /// apps were chosen (ControlPermission). The old address still opens the new pane (other apps' reports).
     func requestAccessibility() {
-        guard !AXIsProcessTrusted() else { return }
+        guard ControlPermission.now != .all else { return }
         let d = UserDefaults.standard
         if d.bool(forKey: ScreenDefaults.Key.askedAccessibility) {
             openPrivacyPane("Privacy_Accessibility")
         } else {
             d.set(true, forKey: ScreenDefaults.Key.askedAccessibility)
-            let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue(): true] as CFDictionary
-            _ = AXIsProcessTrustedWithOptions(options)
+            ControlPermission.ask()
+            if ControlPermission.hasChoice { openPrivacyPane("Privacy_Accessibility") }
         }
         statusChanged()
     }

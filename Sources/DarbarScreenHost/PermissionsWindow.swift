@@ -3,7 +3,8 @@ import AppKit
 import ApplicationServices
 import CoreGraphics
 
-/// Permissions: Screen Recording and Accessibility, each with its state and an Allow button, asked from this
+/// Permissions: Screen Recording and control of the Mac ("Accessibility", named as this macOS names it:
+/// ControlPermission), each with its state and an Allow button, asked from this
 /// process (the grant is Darbar Screen's, never Darbar.app's). Both are optional: without them Screen stays idle
 /// and Darbar's Mac settings ask again. Never opened at launch. Read fresh once a second while on screen, as Sill's pane
 /// does (sill:Sources/SillMenuBar/Permissions.swift:13-15).
@@ -49,13 +50,13 @@ final class PermissionsWindowController: NSWindowController, NSWindowDelegate {
         // sentence above it on Ankush's Mac).
         let rows = NSGridView(views: [
             [words("Screen Recording", "to show this Mac’s screen"), screenState, screenButton],
-            [words("Accessibility", "to click and type from your iPhone"), accessState, accessButton],
+            [words(ControlPermission.name, "to click and type from your iPhone"), accessState, accessButton],
         ])
         rows.rowSpacing = 14
         rows.columnSpacing = 12
         rows.rowAlignment = .none
         rows.column(at: 0).width = 240
-        rows.column(at: 1).width = 70
+        rows.column(at: 1).width = 76
         for n in 0..<rows.numberOfRows { rows.row(at: n).yPlacement = .center }
 
         let content = NSView()
@@ -108,15 +109,19 @@ final class PermissionsWindowController: NSWindowController, NSWindowDelegate {
     }
 
     func refresh() {
-        let screen = CGPreflightScreenCaptureAccess(), access = AXIsProcessTrusted()
+        let screen = CGPreflightScreenCaptureAccess(), control = ControlPermission.now, access = control == .all
         screenState.stringValue = screen ? "Allowed" : "Not yet"
-        accessState.stringValue = access ? "Allowed" : "Not yet"
+        accessState.stringValue = access ? "Allowed" : control == .some ? "Some apps" : "Not yet"
         screenButton?.isHidden = screen
         accessButton?.isHidden = access
         let restart = host.restartSuggested && !screen
         restartButton?.isHidden = !restart
         if restart {
             note.stringValue = "Turn on Darbar Screen (or Darbar) in System Settings. Then press Restart: macOS gives Screen Recording only after a restart."
+        } else if control == .some {
+            note.stringValue = "Your iPhone reaches only the apps you chose. Press Allow and choose all apps for Darbar Screen."
+        } else if !access && ControlPermission.hasChoice {
+            note.stringValue = "In System Settings, add Darbar Screen to the list and choose all apps, not “Choose Apps”. Without it, your iPhone can look but not click or type."
         } else if screen && access {
             note.stringValue = "All set."
         } else {

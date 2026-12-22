@@ -7,7 +7,10 @@ import SillHostCore
 struct ScreenStatus: Encodable, Equatable {
     struct Permissions: Encodable, Equatable {
         var screenRecording: Bool
+        /// The phone can click and type in every app (ControlPermission: `control` is "all").
         var accessibility: Bool
+        /// "all" | "some" | "none". "some": macOS 27.3's "Choose Apps", where the Mac drops what goes to any other app.
+        var control: String
         /// The home listener waits for a usable network, which is how a Local Network denial shows (macOS has no
         /// check API; sill:Sources/SillHost/HostStatus.swift:23-24). Darbar Screen has no home listener (H3), so
         /// this stays false; WebRTC's LAN candidates are what would need Local Network.
@@ -173,7 +176,7 @@ extension ScreenStatus {
 
     /// Built from the host's snapshot. Permissions are read fresh each time (a grant can land while it runs).
     static func make(snapshot s: HostStatusSnapshot, hasCoordinator: Bool, startupError: String?, identityProblem: String?,
-                     configuredPort: Int, restartSuggested: Bool, screenRecording: Bool, accessibility: Bool,
+                     configuredPort: Int, restartSuggested: Bool, screenRecording: Bool, control: ControlPermission.Grant,
                      sessions: Int) -> ScreenStatus {
         let remote = s.remote
         var door = "off"
@@ -198,7 +201,7 @@ extension ScreenStatus {
         case .failed: network = "failed"
         }
         return ScreenStatus(running: hasCoordinator, startupError: startupError, door: door, port: port,
-                            permissions: Permissions(screenRecording: screenRecording, accessibility: accessibility,
+                            permissions: Permissions(screenRecording: screenRecording, accessibility: control == .all, control: control.rawValue,
                                                      localNetworkLikelyBlocked: waiting, restartSuggested: restartSuggested),
                             paired: remote?.paired.count ?? 0,
                             streaming: s.devices.isEmpty ? nil : s.stream.map(watched),
