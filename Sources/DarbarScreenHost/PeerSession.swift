@@ -172,6 +172,8 @@ final class PeerSession: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDele
         early = []
         earlyBytes = 0
         for data in held { sendToMac(data) }
+        // To the phone: this side listens. A text message; the stream's own are binary (an older phone ignores it).
+        _ = channel?.sendData(RTCDataBuffer(data: Data("ready".utf8), isBinary: false))
         lastByteAt = DispatchTime.now().uptimeNanoseconds
         watch()
     }
@@ -313,9 +315,13 @@ final class PeerSession: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDele
                 return
             }
             channel = dataChannel
-            dataChannel.delegate = self
             if dataChannel.readyState == .open { channelOpened() }
         }
+        // Set here, on WebRTC's own thread, not on the queue a moment later: a message that comes while there is no
+        // delegate is dropped, and the phone's first one (its TLS hello) comes with the channel. Lost, both sides waited
+        // until they gave up (Ankush, 22 Dec 2:31 PM IST: "0 bytes to the Mac" for 12 s). After the block above, so its
+        // messages find `channel` set. The phone also waits for "ready" (channelOpened).
+        dataChannel.delegate = self
     }
 
     // MARK: RTCDataChannelDelegate
