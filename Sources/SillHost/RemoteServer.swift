@@ -76,6 +76,12 @@ final class RemoteServer {
         }
     }
 
+    /// Modified for Darbar: a pairing window opened on this Mac lifts the backoff of connections from this Mac itself
+    /// (DoorPolicy.Places.forgiveThisMac), never a network address's. Thread-safe.
+    func forgiveThisMac() {
+        queue.async { [self] in door.forgiveThisMac() }
+    }
+
     private func stopListener() {
         retryItem?.cancel(); retryItem = nil
         listener?.cancel()

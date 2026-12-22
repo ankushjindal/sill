@@ -24,6 +24,26 @@ enum ScreenDefaults {
         static let virtualDisplay = "Darbar.virtualDisplay"
         static let askedScreenRecording = "Darbar.askedScreenRecording"
         static let askedAccessibility = "Darbar.askedAccessibility"
+        static let phonesSeen = "Darbar.phonesSeen"
+    }
+
+    /// When each paired phone last connected, by its key's prefix (as HostSettings.remoteDevicesSeen, sill:Sources/
+    /// SillMenuBar/HostSettings.swift:200-220). Display only: who gets in never rests on it.
+    static func phonesSeen(_ d: UserDefaults = .standard) -> [String: (at: Date, route: String)] {
+        var out: [String: (at: Date, route: String)] = [:]
+        for (prefix, value) in d.dictionary(forKey: Key.phonesSeen) ?? [:] {
+            guard let entry = value as? [String: Any], let at = entry["at"] as? Double, let route = entry["route"] as? String else { continue }
+            out[prefix] = (Date(timeIntervalSince1970: at), route)
+        }
+        return out
+    }
+
+    /// Kept at most once a minute for a phone; only the phones in `keep` (the paired ones) stay.
+    static func remember(_ prefix: String, at: Date, route: String, keep: Set<String>, _ d: UserDefaults = .standard) {
+        var raw = d.dictionary(forKey: Key.phonesSeen) ?? [:]
+        if let entry = raw[prefix] as? [String: Any], let last = entry["at"] as? Double, at.timeIntervalSince1970 - last < 60 { return }
+        raw[prefix] = ["at": at.timeIntervalSince1970, "route": route] as [String: Any]
+        d.set(raw.filter { keep.contains($0.key) }, forKey: Key.phonesSeen)
     }
 
     static let remotePort = 7455

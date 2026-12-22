@@ -9,12 +9,13 @@ import Security
 /// pairing link lets whoever holds it pair a device that sees and types on this Mac (sill.md §3, "What passing
 /// it through our server means"). Opening a pairing window is nearly as strong: an app that can record the
 /// screen reads the code it put up, the very case upstream refuses for a device's own ask from this Mac
-/// (sill:Sources/SillHost/DoorPolicy.swift:684-700, rule 4). So `offerForHub`, `showPairing` and `quit` are
+/// (sill:Sources/SillHost/DoorPolicy.swift:684-700, rule 4). So `offerForHub`, `pairHere`, `pairState`,
+/// `pairCancel`, `showPairing`, `devices` (the phones' names) and `quit` are
 /// answered only for a caller whose code signature passes `requirement`: signed by this copy's own team and
 /// one of the allowed identifiers (Darbar.app, com.chartmath.darbar.mac). bun is deliberately not allowed: it is
 /// signed with our team inside Darbar.app, and any agent could run it with a script of its own.
 ///
-/// A copy with no team (ad hoc, a test build) refuses the three verbs outright (review L1): an identifier is all
+/// A copy with no team (ad hoc, a test build) refuses them all outright (review L1): an identifier is all
 /// it could check, and any process of this user can sign itself ad hoc with any identifier. Only a test run from
 /// Terminal, `DARBAR_SCREEN_KEEPER=dev`, checks the identifier alone, and says so in the log. Releases are
 /// Developer ID signed.

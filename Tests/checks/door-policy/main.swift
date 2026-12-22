@@ -1205,6 +1205,63 @@ let household = stalled(Places(), [phone, v4("192.168.1.31"), v4("192.168.1.32")
 check("issue #314, the trade-off: four devices whose dials all stall fill the eight shared places, and then pay their hold as holders do (backed off at \(household.backedOffAt ?? -1) s)",
       (household.backedOffAt ?? .infinity) <= 20)
 
+// MARK: Darbar: every phone's link comes from 127.0.0.1 (RelayLinks, DoorPolicy.source(link:))
+
+func link(_ name: String) -> Src { D.source(ip("127.0.0.1"), scope: nil, link: name) }
+check("link: a phone's link session from this Mac is a source of its own, two links two", link("e1da15b4") == Src(address: "link e1da15b4", group: "link e1da15b4")
+      && link("e1da15b4") != link("b33f96e6") && link("e1da15b4") != v4("127.0.0.1"))
+check("link: ::1 and an IPv4-mapped 127.0.0.1 too", D.source(ip("::1"), scope: nil, link: "a") == link("a") && D.source(mapped(ip("127.0.0.1")), scope: nil, link: "a") == link("a"))
+check("link: never for an address that is not this Mac's loopback, whatever is said", D.source(ip("192.168.1.30"), scope: nil, link: "a") == v4("192.168.1.30")
+      && D.source(ip("fe80::30"), scope: "en0", link: "a") == src("fe80::30", "en0") && D.source(ip("100.64.0.7"), scope: nil, link: "a") == v4("100.64.0.7"))
+// 22 Dec 2026, 22:27 to 22:29 on Ankush's Mac: the phone removed at 22:27:06 was refused at these seconds, and at the
+// fifth 127.0.0.1 was backed off, so its next link, and the one that came to pair, got no byte.
+let refusedAt: [Double] = [10.6, 13.4, 16.7, 31.6, 69.2]
+var tonight = Places(), tonightBacked: [String] = []
+for (n, t) in refusedAt.enumerated() { _ = tonight.arrive(n, v4("127.0.0.1"), now: t); tonightBacked += tonight.leave(n, .refused, now: t + 0.05) }
+check("link: the rule before, by address: the removed phone's fifth refusal backed 127.0.0.1 off, and every phone with it",
+      tonightBacked == ["127.0.0.1"] && tonight.arrive("other", v4("127.0.0.1"), now: 74.7) == .backedOff)
+var links = Places(), linksBacked: [String] = []
+for (n, t) in refusedAt.enumerated() { _ = links.arrive(n, link("bad\(n)"), now: t); linksBacked += links.leave(n, .refused, now: t + 0.05) }
+check("link: by link session, the same five refusals back nothing off: another phone's link, and the removed one's that comes to pair, take a place",
+      linksBacked.isEmpty && links.arrive("other", link("c0ffee00"), now: 74.7) == .taken(known: false) && links.arrive("pairs", link("0366a7b9"), now: 84.5) == .taken(known: false))
+var stranger = Places(), strangerBacked: [String] = []
+for n in 0..<5 { _ = stranger.arrive(n, v4("127.0.0.1"), now: Double(n)); strangerBacked += stranger.leave(n, .refused, now: Double(n) + 0.1) }
+check("link: another program on this Mac that dials the door is still backed off by its address at its fifth refusal, and no phone with it",
+      strangerBacked == ["127.0.0.1"] && stranger.arrive("p", v4("127.0.0.1"), now: 6) == .backedOff && stranger.arrive("phone", link("a1"), now: 6) == .taken(known: false))
+var crowd = Places()
+for n in 0..<8 { _ = crowd.arrive(n, link("l\(n)"), now: 0) }
+check("link: links take the door's eight places like anyone; the ninth finds it full", crowd.arrive(8, link("l8"), now: 1) == .full)
+var proven = Places()
+_ = proven.arrive("a", link("a1"), now: 0); proven.leave("a", .admitted(paired: true), now: 1)
+check("link: once a paired phone came over a link, the next link has a known address's 10 s; no address does by it",
+      proven.arrive("b", link("b2"), now: 2) == .taken(known: true) && proven.deadline("b") == 12
+      && !proven.isKnown("127.0.0.1", now: 2) && !proven.isKnown("192.168.1.30", now: 2))
+check("link: and a day later it no longer has", !proven.isKnown("link b2", now: 1 + D.knownFor))
+
+// A pairing window the person opened on this Mac forgives what this Mac's own connections owe, and nobody else's.
+var forgiven = Places()
+for n in 0..<5 { for a in [v4("127.0.0.1"), v4("192.168.1.30"), src("2601:600:1:2::7"), link("same")] { _ = forgiven.refusedBeforeStart(a, now: Double(n)) } }
+for n in 0..<3 { _ = forgiven.refusedBeforeStart(v4("127.0.0.2"), now: Double(n)) ; _ = forgiven.refusedBeforeStart(v4("192.168.1.31"), now: Double(n)) }
+let beforeWindow = [v4("127.0.0.1"), v4("192.168.1.30"), src("2601:600:1:2::7"), link("same")].allSatisfy { forgiven.backedOff($0, now: 5) }
+forgiven.forgiveThisMac()
+check("window: opening pairing on this Mac lifts 127.0.0.1's backoff and a link's, and what a loopback address owed",
+      beforeWindow && !forgiven.backedOff(v4("127.0.0.1"), now: 5) && !forgiven.backedOff(link("same"), now: 5) && forgiven.failures("127.0.0.2", now: 5) == 0
+      && forgiven.arrive("p", v4("127.0.0.1"), now: 5) == .taken(known: false))
+check("window: a network address stays backed off, and owes what it owed", forgiven.backedOff(v4("192.168.1.30"), now: 5) && forgiven.backedOff(src("2601:600:1:2::7"), now: 5)
+      && near(forgiven.failures("192.168.1.31", now: 5), 3))
+
+let relay = RelayLinks()
+check("relay: with no link dialing, an unknown port is another program's", relay.whose(port: 64446) == .other)
+relay.dials("e1da15b4")
+check("relay: while one dials, an unknown port may be its own", relay.whose(port: 64446) == .notYet("e1da15b4"))
+relay.connected("e1da15b4", port: 64446)
+check("relay: connected, its port is its own and any other is not", relay.whose(port: 64446) == .link("e1da15b4") && relay.whose(port: 64447) == .other)
+relay.dials("b33f96e6"); relay.connected("b33f96e6", port: nil)
+check("relay: one whose port the system did not say is still the likely one, till it is over", relay.whose(port: 64447) == .notYet("b33f96e6") && relay.whose(port: 64446) == .link("e1da15b4"))
+relay.ended("b33f96e6")
+relay.dials("53fb5517"); relay.ended("53fb5517"); relay.ended("e1da15b4")
+check("relay: over, its port is anyone's again, also when it never connected", relay.whose(port: 64446) == .other)
+
 // MARK: Test hooks
 
 check("test host: does not advertise and is not Sill.app's own code (bundled)",

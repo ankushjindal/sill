@@ -65,10 +65,21 @@ struct HubOffer: Encodable {
     var upstream = Upstream.version
 }
 
+/// A paired phone, for Darbar.app's own list (`devices`). Its name is for that app alone, never in the status.
+struct PairedPhone: Encodable {
+    /// its key's fingerprint, what `forget` takes
+    var id: String
+    var name: String
+    var pairedAt: Date
+    var lastSeen: Date?
+}
+
 /// One answer line on the control socket. Every answer carries `t` (the runner reads it) and `ok` (Darbar.app reads it);
 /// a failure carries the reason as both `why` and `error`. Shapes (plans/4.2-runner/screen-beta4-plan.md, "Contract notes"):
 /// `{"t":"answer","ok":true,"sid","answer"}`, `{"t":"pairing","ok":true,"offer":{…}}`, `{"t":"ok","ok":true}`,
-/// `{"t":"ok","ok":true,"removed":N}` (forgetAll, forget), `{"t":"error","ok":false,"why","error"}`. The status line is
+/// `{"t":"ok","ok":true,"removed":N}` (forgetAll, forget), `{"t":"devices","ok":true,"devices":[…]}`,
+/// `{"t":"pair","ok":true,"state":"open"|"paired"|"expired"|"stopped"|"closed","name"?}` (pairState; never the code),
+/// `{"t":"error","ok":false,"why","error"}`. The status line is
 /// `ScreenStatus` itself (`ScreenStatus.line()`).
 struct ControlAnswer: Encodable {
     var t: String
@@ -80,6 +91,10 @@ struct ControlAnswer: Encodable {
     var offer: HubOffer?
     /// Paired devices removed by `forgetAll` or `forget`.
     var removed: Int?
+    var devices: [PairedPhone]?
+    /// How the pairing that was opened stands, and the phone it paired.
+    var state: String?
+    var name: String?
 
     init(t: String, ok: Bool) {
         self.t = t
@@ -111,6 +126,24 @@ struct ControlAnswer: Encodable {
     static func pairing(_ offer: HubOffer) -> ControlAnswer {
         var a = ControlAnswer(t: "pairing", ok: true)
         a.offer = offer
+        return a
+    }
+
+    static func devices(_ paired: [PairedDeviceSummary]) -> ControlAnswer {
+        var a = ControlAnswer(t: "devices", ok: true)
+        a.devices = paired.map { PairedPhone(id: $0.id, name: $0.name, pairedAt: $0.pairedAt, lastSeen: $0.lastSeen) }
+        return a
+    }
+
+    static func pairState(_ pairing: RemoteStatus.Pairing?) -> ControlAnswer {
+        var a = ControlAnswer(t: "pair", ok: true)
+        switch pairing {
+        case .open?: a.state = "open"
+        case .paired(let name)?: a.state = "paired"; a.name = name
+        case .expired?: a.state = "expired"
+        case .stopped?: a.state = "stopped"
+        case .closed?, nil: a.state = "closed"
+        }
         return a
     }
 

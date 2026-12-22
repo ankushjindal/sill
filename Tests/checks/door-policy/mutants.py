@@ -166,7 +166,7 @@ M = [
      "            let readyAfter = e.readyAt.map { min($0 - e.acceptedAt, DoorPolicy.handshakeDeadline) }",
      "            let readyAfter = e.readyAt.map { $0 - e.acceptedAt }"),
     ("places: a proof forgives nothing", F, "            charges[address] = nil\n            backedOffUntil[address] = nil\n", ""),
-    ("places: known for ever", F, "            provenAt[address].map { now - $0 < DoorPolicy.knownFor } ?? false", "            provenAt[address] != nil"),
+    ("places: known for ever", F, "            provenAt[Self.proof(address)].map { now - $0 < DoorPolicy.knownFor } ?? false", "            provenAt[Self.proof(address)] != nil"),
     ("places: the /64 never charged", F,
      "            if s.group != s.address, !known, add(s.group, weight, from: s.address, threshold: DoorPolicy.groupFailuresForBackoff, now: now) {",
      "            if s.group != s.address, !known, add(s.group, 0, from: s.address, threshold: DoorPolicy.groupFailuresForBackoff, now: now) {"),
@@ -244,5 +244,15 @@ M = [
      "afterGate(door, wasPaired: wasPaired, origin: origin, t, remoteSessions: maxRemoteSessions) == nil"),
     ("still served: judged as if never paired (Remove with Require pairing off missed)", F,
      "afterGate(door, wasPaired: wasPaired, origin: origin, t, remoteSessions: 0) == nil", "afterGate(door, wasPaired: false, origin: origin, t, remoteSessions: 0) == nil"),
+    # Darbar: a phone's link session is a source of its own (22 Dec 2026: one removed phone locked every phone out).
+    ("link: counted by the address, as before", F, "        if let link, IPBytes.isLoopback(a) { return Source(address: linkSource + link, group: linkSource + link) }\n", ""),
+    ("link: a network address named a link is one", F, "        if let link, IPBytes.isLoopback(a) {", "        if let link {"),
+    ("link: every link one source", F, "return Source(address: linkSource + link, group: linkSource + link) }", "return Source(address: linkSource, group: linkSource) }"),
+    ("link: a link's proof is its own alone (the next one has 4 s)", F, "            address.hasPrefix(DoorPolicy.linkSource) ? DoorPolicy.linkSource : address", "            address"),
+    ("window: opening pairing lifts everyone's backoff", F, "            backedOffUntil = backedOffUntil.filter { !own($0.key) }", "            backedOffUntil = [:]"),
+    ("window: opening pairing forgives everyone", F, "            charges = charges.filter { !own($0.key) }", "            charges = [:]"),
+    ("window: opening pairing lifts no backoff", F, "            backedOffUntil = backedOffUntil.filter { !own($0.key) }\n", ""),
+    ("window: opening pairing leaves the count", F, "            charges = charges.filter { !own($0.key) }\n", ""),
+    ("window: 127.0.0.1 itself not forgiven", F, "$0.hasPrefix(\"127.\") || ", ""),
 ]
 sys.exit(0 if module.mutate("door-policy", M, sys.argv[1]) else 1)

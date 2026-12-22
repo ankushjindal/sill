@@ -98,8 +98,7 @@ final class PairWindowController: NSWindowController, NSWindowDelegate {
         if offer.byDevice {
             window.orderFrontRegardless()
         } else {
-            NSApp.activate()
-            window.makeKeyAndOrderFront(nil)
+            window.comeForward()
         }
     }
 

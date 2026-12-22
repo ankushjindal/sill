@@ -3,3 +3,5 @@ Sources/StreamProtocol/*.swift
 Sources/SillHost/OriginPolicy.swift
 Sources/SillHost/PairingWindow.swift
 Sources/SillHost/DoorPolicy.swift
+Sources/SillHost/RelayLinks.swift
+flags: -package-name sill

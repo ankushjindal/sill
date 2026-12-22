@@ -160,10 +160,15 @@ final class PeerSession: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDele
         }
         let connection = NWConnection(host: NWEndpoint.Host("127.0.0.1"), port: port, using: .tcp)
         tcp = connection
+        // The door counts what this phone owes on its own, not on 127.0.0.1, which every phone comes from (RelayLinks)
+        RelayLinks.shared.dials(linkName)
         connection.stateUpdateHandler = { [weak self] state in
             guard let self else { return }              // on `queue` (the connection's)
             switch state {
             case .ready:
+                let from = Self.localPort(of: connection)
+                RelayLinks.shared.connected(self.linkName, port: from)
+                if from == nil { print("Screen session \(self.linkName): the system doesn’t say its local port, so the door takes any unknown one on 127.0.0.1 for it.") }
                 self.readTCP()
             case .failed(let error):
                 self.end("couldn’t reach the host at 127.0.0.1:\(self.port) (\(error.localizedDescription))")
@@ -184,6 +189,15 @@ final class PeerSession: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDele
         _ = channel?.sendData(RTCDataBuffer(data: Data("ready".utf8), isBinary: false))
         lastByteAt = DispatchTime.now().uptimeNanoseconds
         watch()
+    }
+
+    /// This session as the door knows it: the start of its id, which the log has too.
+    private var linkName: String { String(sid.prefix(8)) }
+
+    /// The port this side of a connected TCP connection has.
+    private static func localPort(of c: NWConnection) -> UInt16? {
+        guard case .hostPort(_, let port)? = c.currentPath?.localEndpoint else { return nil }
+        return port.rawValue
     }
 
     /// Queue only. Every `watchEvery` seconds while the session lasts: the idle limit and the longest session.
@@ -285,6 +299,7 @@ final class PeerSession: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDele
         tcp?.stateUpdateHandler = nil
         tcp?.cancel()
         tcp = nil
+        RelayLinks.shared.ended(linkName)
         peer?.delegate = nil
         peer?.close()
         peer = nil

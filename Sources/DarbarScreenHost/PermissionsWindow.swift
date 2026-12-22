@@ -5,7 +5,7 @@ import CoreGraphics
 
 /// Permissions: Screen Recording and Accessibility, each with its state and an Allow button, asked from this
 /// process (the grant is Darbar Screen's, never Darbar.app's). Both are optional: without them Screen stays idle
-/// and Darbar's menu asks again. Never opened at launch. Read fresh once a second while on screen, as Sill's pane
+/// and Darbar's Mac settings ask again. Never opened at launch. Read fresh once a second while on screen, as Sill's pane
 /// does (sill:Sources/SillMenuBar/Permissions.swift:13-15).
 @MainActor
 final class PermissionsWindowController: NSWindowController, NSWindowDelegate {
@@ -97,8 +97,7 @@ final class PermissionsWindowController: NSWindowController, NSWindowDelegate {
         guard let window else { return }
         refresh()
         if !window.isVisible { window.center() }
-        NSApp.activate()
-        window.makeKeyAndOrderFront(nil)
+        window.comeForward()
         if ticker == nil {
             let timer = Timer(timeInterval: 1, repeats: true) { [weak self] _ in
                 MainActor.assumeIsolated { self?.refresh() }
@@ -121,7 +120,7 @@ final class PermissionsWindowController: NSWindowController, NSWindowDelegate {
         } else if screen && access {
             note.stringValue = "All set."
         } else {
-            note.stringValue = "Without these, Screen stays idle. You can allow them later from Darbar’s menu."
+            note.stringValue = "Without these, Screen stays idle. You can allow them later in Darbar’s Mac settings."
         }
     }
 

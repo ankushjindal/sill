@@ -2,6 +2,17 @@
 import AppKit
 import SillHostCore
 
+extension NSWindow {
+    /// In front of every app's windows, and with the keyboard where macOS lets it. NSApp.activate() is only a request: when
+    /// another app is active (Darbar.app, whose button asked for this window) macOS 14 may refuse it, and a window ordered
+    /// front in an app that is not active stays behind that app's (Ankush, 22 Dec: "it still remains backward").
+    func comeForward() {
+        NSApp.activate()
+        makeKeyAndOrderFront(nil)
+        orderFrontRegardless()
+    }
+}
+
 /// Devices: the iPhones and iPads allowed to open this Mac's screen, each with Remove, and "Pair a Device…". An entry
 /// nobody expected is the signal that a pairing link went astray (sill.md §3, rule 4); Remove is one click and closes
 /// its sessions (sill:Sources/SillHost/RemoteAccess.swift:458-490). Rebuilt on every status change while on screen.
@@ -60,8 +71,7 @@ final class DevicesWindowController: NSWindowController, NSWindowDelegate {
         shown = nil
         refresh(force: true)
         if !window.isVisible { window.center() }
-        NSApp.activate()
-        window.makeKeyAndOrderFront(nil)
+        window.comeForward()
     }
 
     func refresh(force: Bool = false) {

@@ -16,6 +16,8 @@ Upstream files (each marked "Modified for Darbar"):
 | `Package.swift` | the `DarbarScreenHost` product and executable target; the WebRTC package (`stasel/WebRTC`, exact `159.0.0`) as a dependency of that target only |
 | `iOSClient/StreamClient+Remote.swift` | one line: `keepsLoopback` is also true when the app sets the `UserDefaults` bool `Darbar.screenRelay`, so a release build keeps and dials 127.0.0.1 (ScreenKit's local listener). DEBUG builds were already true |
 | `Sources/SillHost/StreamServer.swift` | `DarbarDoors.localOnly` (a `package` switch only Darbar Screen sets, before its coordinator): the home door becomes `.closed` (no listener, so no LAN door and no Bonjour) and `loopbackOnly` is true, so the remote door listens on 127.0.0.1 alone through upstream's TEST ONLY loopback path (`RemoteServer.startListener`). Three marked lines and the small enum at the top. It only narrows who reaches a door (review H3) |
+| `Sources/SillHost/DoorPolicy.swift`, `Door.swift`, `RemoteServer.swift`, `RemoteAccess.swift` | what a phone owes is its link session's, not 127.0.0.1's, and a pairing window opened on this Mac lifts the backoff of loopback sources ("What one phone owes", below). Nothing changes for a network address |
+| `Tests/checks/door-policy` | the cases and mutants of that |
 
 Our own files:
 
@@ -25,8 +27,9 @@ Our own files:
 | `AppDelegate.swift` | control socket, `HostShutdown`, the quit path (as SillMenuBar's, minus the updater) |
 | `ScreenHost.swift` | the coordinator, wired as `SillMenuBar/AppModel.swift` does (testHooks false, hostVersion = `Upstream.version`, promptForPermissions false); the control socket's verbs; sessions; pairing; permissions; App Nap hold |
 | `ScreenDefaults.swift` | our settings over `HostConfig.app`: remote door on, port 7455, internet off, away 8 Mbps at Retina, virtual display and Send Audio off |
+| `Sources/SillHost/RelayLinks.swift` | which local port is which link session's, for the door |
 | `PeerSession.swift` | one WebRTC answerer per Screen session: data channel `sill` ⇄ TCP 127.0.0.1:7455, with backpressure |
-| `ControlServer.swift`, `CallerCheck.swift` | `~/Darbar/.runner/screen-ctl/ctl.sock` (dir 0700, socket 0600), JSON lines; the code-signature check for `showPairing`, `offerForHub`, `quit` (refused outright by a build with no team, unless `DARBAR_SCREEN_KEEPER=dev`) |
+| `ControlServer.swift`, `CallerCheck.swift` | `~/Darbar/.runner/screen-ctl/ctl.sock` (dir 0700, socket 0600), JSON lines; the code-signature check for `showPairing`, `offerForHub`, `pairHere`, `pairState`, `pairCancel`, `devices`, `quit` (refused outright by a build with no team, unless `DARBAR_SCREEN_KEEPER=dev`) |
 | `ForgetIdentity.swift` | `DarbarScreenHost --forget-identity`: deletes this Mac's Sill identity and trust list from the keychain (below), for Darbar's uninstall |
 | `ScreenStatus.swift` | the status and answer lines |
 | `PairWindow.swift`, `PermissionsWindow.swift`, `DevicesWindow.swift` | the three small windows (AppKit, no SwiftUI) |
@@ -45,6 +48,28 @@ Darbar Screen keeps both of Sill's doors on the Mac: no home listener, no Bonjou
 stays true on purpose: false would ask Sill for its plain home door (plain TCP, no pairing), so if our patch were lost
 the fallback is Sill.app's paired TLS door, not an open one. `lsof -iTCP -sTCP:LISTEN -P | grep DarbarScr` should show
 `127.0.0.1:7455` and nothing else.
+
+## What one phone owes (22 Dec 2026)
+
+Sill backs an address off for 300 s after five refused connections in a minute. Every phone reaches our door from
+127.0.0.1, so a phone that had just been removed was refused five times and locked every phone out, pairing too. Now:
+- `PeerSession` says in `RelayLinks` that it dials, and from which local port; `Door.accept` asks whose port a loopback
+  connection comes from (only with `DarbarDoors.localOnly`), and a link session is a source of its own
+  (`DoorPolicy.source(_:scope:link:)`: "link e1da15b4").
+- Another program on this Mac that dials 7455 still counts by 127.0.0.1, five refusals and 300 s, and locks no phone out.
+  A port that stays unknown for 0.3 s while a link dials counts as that link (log: "the system doesn’t say its local port").
+- `RemoteAccess.openPairing(requestedBy: nil)`, the window a person opens on this Mac, forgives loopback sources
+  (`Places.forgiveThisMac`). Never a network address: those count, and stay backed off, as upstream has it.
+
+## The phones and the code in Darbar.app's window (4.2.1)
+
+Answered only for Darbar.app (`CallerCheck`), each one line; the code is in `pairHere`'s answer and nowhere else:
+- `{"t":"devices"}` → `{"t":"devices","ok":true,"devices":[{"id","name","pairedAt","lastSeen"?}]}`; Remove is `forget`.
+- `{"t":"pairHere"}` → `{"t":"pairing","ok":true,"offer":{"url","code","expiresAt",…}}`: as `offerForHub`, with our own
+  window left shut.
+- `{"t":"pairState"}` → `{"t":"pair","ok":true,"state":"open"|"paired"|"expired"|"stopped"|"closed","name"?}`.
+- `{"t":"pairCancel"}` → `{"t":"ok","ok":true}`: the code dies.
+`showPairing` and `showDevices` still open our windows, for an older Darbar.app.
 
 ## The control socket's forget verbs (review M1)
 

@@ -56,6 +56,8 @@ final class ScreenHost {
         let timeout: Task<Void, Never>
     }
     private var hubWaiters: [HubWaiter] = []
+    /// The pairing window that is open was asked for by `pairHere`: Darbar.app shows its code.
+    private var pairsInApp = false
     static let hubWait: Double = 10
 
     private enum NapHold { case none, connected, remote }
@@ -146,6 +148,11 @@ final class ScreenHost {
         let remote = RemoteAccess(store: store)
         if let problem = remote.identityProblem { print("Remote access unavailable: \(problem)") }
         remote.onPairingOffer = { [weak self] offer in self?.offered(offer) }
+        // "last connected" over a restart, as Sill.app keeps it (AppModel.swift:221-222): display only
+        remote.restoreSeen(ScreenDefaults.phonesSeen())
+        remote.onSeen = { [weak remote] prefix, at, route in
+            ScreenDefaults.remember(prefix, at: at, route: route, keep: Set(remote?.pairedPrefixes ?? []))
+        }
         return remote
     }
 
@@ -282,6 +289,20 @@ final class ScreenHost {
         case "offerForHub":
             guard client.trusted else { return refuse(client, verb) }
             offerForHub(client)
+        // Darbar.app's own window shows the phones and the code (4.2.1). A phone's name and the code are for it alone.
+        case "devices":
+            guard client.trusted else { return refuse(client, verb) }
+            client.send(ControlAnswer.devices(snapshot.remote?.paired ?? []).line())
+        case "pairHere":
+            guard client.trusted else { return refuse(client, verb) }
+            offerForHub(client, inApp: true)
+        case "pairState":
+            guard client.trusted else { return refuse(client, verb) }
+            client.send(ControlAnswer.pairState(snapshot.remote?.pairing).line())
+        case "pairCancel":
+            guard client.trusted else { return refuse(client, verb) }
+            remote?.cancelPairing()
+            client.send(ControlAnswer.done.line())
         case "quit":
             guard client.trusted else { return refuse(client, verb) }
             client.send(ControlAnswer.done.line())
@@ -447,10 +468,12 @@ final class ScreenHost {
 
     /// Opens a pairing window on this Mac (5 minutes, one device), or brings the open one back with its code; the
     /// offer arrives in `offered` (RemoteAccess.swift:331-341). Nil when asked; otherwise why not.
+    /// `inApp`: Darbar.app shows the code in its own window, so this app's window stays shut.
     @discardableResult
-    func openPairing() -> String? {
+    func openPairing(inApp: Bool = false) -> String? {
         guard let remote = coordinator?.remote else { return startupError ?? "Darbar Screen is still starting." }
         guard remote.identity != nil else { return "No identity: \(remote.identityProblem ?? "the keychain failed")." }
+        pairsInApp = inApp
         remote.openPairing(requestedBy: nil)
         return nil
     }
@@ -458,8 +481,9 @@ final class ScreenHost {
     /// The pairing link for the hub, which carries it to the owner's phone (sill.md §3, "Pairing by a link the hub
     /// carries"; rules 1-4). It opens the same window as `showPairing`, so the person at the Mac sees a code and can
     /// cancel it. The link and the code go only into this one answer, never into a log line.
-    private func offerForHub(_ client: ControlClient) {
-        if let problem = openPairing() {
+    /// `inApp` (`pairHere`, 4.2.1): Darbar.app shows them in its own window, which has the Cancel; ours stays shut.
+    private func offerForHub(_ client: ControlClient, inApp: Bool = false) {
+        if let problem = openPairing(inApp: inApp) {
             client.send(ControlAnswer.failed(problem).line())
             return
         }
@@ -477,9 +501,11 @@ final class ScreenHost {
     /// An offer from the host: the Pair window shows it, and a waiting `offerForHub` gets it. One a device opened by
     /// asking at the home door (`byDevice`) is never handed to the hub: its link names no address.
     private func offered(_ offer: RemoteAccess.PairingOffer) {
-        let window = pairWindow ?? PairWindowController(onClose: { [weak self] in self?.remote?.cancelPairing() })
-        pairWindow = window
-        window.show(offer)
+        if !pairsInApp || offer.byDevice {
+            let window = pairWindow ?? PairWindowController(onClose: { [weak self] in self?.remote?.cancelPairing() })
+            pairWindow = window
+            window.show(offer)
+        }
         guard !offer.byDevice, !hubWaiters.isEmpty else { return }
         let waiting = hubWaiters
         hubWaiters = []

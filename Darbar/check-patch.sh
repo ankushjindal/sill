@@ -154,10 +154,27 @@ if [ $# -ge 1 ]; then
     || bad "$1: StreamServer.init no longer sets homeMode where we choose the home door"
 fi
 
+# 5b. What one phone owes is its own (22 Dec 2026, DARBAR.md "What one phone owes"): our lines in the door's files.
+DP="Sources/SillHost/DoorPolicy.swift"
+DO="Sources/SillHost/Door.swift"
+RA="Sources/SillHost/RemoteAccess.swift"
+has() { grep -qxF "$2" "$1" || bad "$1: our line is gone or changed: $2"; }
+has "$DP" '        if let link, IPBytes.isLoopback(a) { return Source(address: linkSource + link, group: linkSource + link) }'
+has "$DP" '        mutating func forgiveThisMac() {'
+has "$DP" '            provenAt[Self.proof(address)] = now'
+has "$DO" '        if DarbarDoors.localOnly, let port = Self.loopbackPort(of: c) {'
+has "$DO" '        let from = Self.source(of: c).map { DoorPolicy.source($0.bytes, scope: $0.scope, link: link) }'
+has "$RS" '        queue.async { [self] in door.forgiveThisMac() }'
+has "$RA" '        if requestedBy == nil { door?.forgiveThisMac() }   // Modified for Darbar: the phone just removed can pair again'
+for w in 'RelayLinks.shared.dials(' 'RelayLinks.shared.connected(' 'RelayLinks.shared.ended('; do
+  [ "$(grep -rcF "$w" Sources/DarbarScreenHost | awk -F: '{s+=$2} END{print s}')" = 1 ] || bad "Sources/DarbarScreenHost: $w should be there once (PeerSession)"
+done
+
 # 6. Upstream files we must not have touched (anything else in the diff from the tag is ours or a mistake).
 if base=$(git describe --tags --abbrev=0 --match 'v*' 2>/dev/null); then
   touched=$(git diff --name-only "$base" -- . ':!Package.swift' ':!Package.resolved' ':!DARBAR.md' ':!Darbar' \
-            ':!Sources/DarbarScreenHost' ":!$FILE" ":!$SS")
+            ':!Sources/DarbarScreenHost' ":!$FILE" ":!$SS" ':!Sources/SillHost/RelayLinks.swift' ":!$DP" ":!$DO" ":!$RS" ":!$RA" \
+            ':!Tests/checks/door-policy')
   [ -z "$touched" ] || bad "upstream files changed since $base besides our patch: $touched"
 fi
 

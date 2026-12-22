@@ -195,12 +195,32 @@ final class Door {
 
     /// On `queue`: a new connection from the listener. `peerToPeer`: that listener included
     /// peer-to-peer Wi-Fi (the home door with Direct Wireless on; never the remote door).
-    func accept(_ c: NWConnection, peerToPeer: Bool = false) {
+    /// Modified for Darbar: on Darbar Screen's door (`DarbarDoors.localOnly`) a connection from this Mac is first asked
+    /// whose it is (RelayLinks): a phone's link session is a source of its own. Its port is said as its side of the
+    /// connection opens, about when this side is accepted, so while one is dialing an unknown port is asked again for up
+    /// to `linkWait`, before anything of it is read (its TCP handshake is done by then: on 22 Dec links the door closed
+    /// unstarted had connected). Still unknown, it counts as the one that dials: by its address it would bring back what
+    /// this is for, and another program that slips in then only goes uncounted once.
+    func accept(_ c: NWConnection, peerToPeer: Bool = false, waited: Double = 0) {
         guard let server else { c.cancel(); return }
+        var link: String?
+        if DarbarDoors.localOnly, let port = Self.loopbackPort(of: c) {
+            switch RelayLinks.shared.whose(port: port) {
+            case .link(let name): link = name
+            case .notYet where waited < Self.linkWait:
+                queue.asyncAfter(deadline: .now() + Self.linkStep) { [weak self] in
+                    guard let self else { c.cancel(); return }
+                    self.accept(c, peerToPeer: peerToPeer, waited: waited + Self.linkStep)
+                }
+                return
+            case .notYet(let name): link = name
+            case .other: break
+            }
+        }
         let now = Self.clock()
         let source = sourceText(c)
         // The places' rules know a source by its address and its group (an IPv6 address's /64).
-        let from = Self.source(of: c).map { DoorPolicy.source($0.bytes, scope: $0.scope) }
+        let from = Self.source(of: c).map { DoorPolicy.source($0.bytes, scope: $0.scope, link: link) }
             ?? DoorPolicy.Source(address: source, group: source)
         prune(now)
         if places.backedOff(from, now: now) {
@@ -229,6 +249,19 @@ final class Door {
         c.stateUpdateHandler = { [weak self] state in self?.stateChanged(id, c, state) }
         c.start(queue: queue)
     }
+
+    /// Modified for Darbar: how long `accept` waits for a link session's port, and between two looks.
+    private static let linkWait = 0.3
+    private static let linkStep = 0.005
+
+    /// Modified for Darbar: the port a connection from this Mac's loopback comes from; nil for any other source.
+    private static func loopbackPort(of c: NWConnection) -> UInt16? {
+        guard case .hostPort(_, let port) = c.endpoint, let s = source(of: c), IPBytes.isLoopback(IPBytes.unmapped(s.bytes)) else { return nil }
+        return port.rawValue
+    }
+
+    /// Modified for Darbar: the person at this Mac opened a pairing window (DoorPolicy.Places.forgiveThisMac). On `queue`.
+    func forgiveThisMac() { places.forgiveThisMac() }
 
     /// (Re)schedules `id`'s deadline from its place (DoorPolicy.deadline): the handshake's at
     /// accept, the kind 19's once a pairing connection is ready.

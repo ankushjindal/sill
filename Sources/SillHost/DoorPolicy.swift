@@ -357,10 +357,20 @@ enum DoorPolicy {
         var group: String
     }
 
+    /// Modified for Darbar (RelayLinks): how a phone's link session is written as a source, "link e1da15b4". No
+    /// address reads so.
+    static let linkSource = "link "
+
     /// The source of a connection from `bytes` (4 or 16), `scope` being the interface a link-local
-    /// IPv6 address is scoped to.
-    static func source(_ bytes: [UInt8], scope: String?) -> Source {
+    /// IPv6 address is scoped to. Modified for Darbar: `link` is the phone's link session a connection from
+    /// this Mac itself belongs to (RelayLinks). It is then a source of its own, so what one phone owes never
+    /// refuses another, nor the same phone's next link. A link session dials the door once, so it is never backed
+    /// off itself: what bounds a phone that is refused again and again is what it needs before it dials at all
+    /// (brahma's introduction with its person's own key, `ScreenHost.maxSessions`), the places here, and the
+    /// pairing window's five codes. Never for an address that is not loopback, whatever `link` says.
+    static func source(_ bytes: [UInt8], scope: String?, link: String? = nil) -> Source {
         let a = IPBytes.unscoped(IPBytes.unmapped(bytes))
+        if let link, IPBytes.isLoopback(a) { return Source(address: linkSource + link, group: linkSource + link) }
         guard a.count == 16 else {
             let text = IPBytes.text(a)
             return Source(address: text, group: text)
@@ -450,7 +460,22 @@ enum DoorPolicy {
 
         /// The address proved a paired key at `.ready` within `knownFor`.
         func isKnown(_ address: String, now: Double) -> Bool {
-            provenAt[address].map { now - $0 < DoorPolicy.knownFor } ?? false
+            provenAt[Self.proof(address)].map { now - $0 < DoorPolicy.knownFor } ?? false
+        }
+
+        /// Modified for Darbar: what an address's proof is kept under. Every link session's is one: once a paired phone
+        /// came over a link, the next link has a known address's 10 s and places, as 127.0.0.1 had when all came as it.
+        private static func proof(_ address: String) -> String {
+            address.hasPrefix(DoorPolicy.linkSource) ? DoorPolicy.linkSource : address
+        }
+
+        /// Modified for Darbar: the person at this Mac opened a pairing window here, so what connections from this Mac
+        /// itself owe is forgiven, and their backoff with it: 127.0.0.1's, ::1's and the link sessions'. Never a network
+        /// address's, whose backoff no window lifts.
+        mutating func forgiveThisMac() {
+            let own: (String) -> Bool = { $0.hasPrefix("127.") || $0 == "::1" || $0 == "::/64" || $0.hasPrefix(DoorPolicy.linkSource) }
+            charges = charges.filter { !own($0.key) }
+            backedOffUntil = backedOffUntil.filter { !own($0.key) }
         }
 
         /// Refused at accept: its address is backed off, or its group is and the address is not
@@ -586,7 +611,7 @@ enum DoorPolicy {
         /// A paired key at `.ready` from `address`: known for `knownFor`, and what the address owes
         /// is forgiven, as before (its group keeps what its other addresses cost).
         private mutating func proved(_ address: String, now: Double) {
-            provenAt[address] = now
+            provenAt[Self.proof(address)] = now
             charges[address] = nil
             backedOffUntil[address] = nil
         }

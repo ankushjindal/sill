@@ -336,6 +336,7 @@ package final class RemoteAccess {
     /// becomes the remote door's too. The remote door runs while a window it takes proofs for is
     /// open, even with Remote Access off.
     package func openPairing(requestedBy: String?) {
+        if requestedBy == nil { door?.forgiveThisMac() }   // Modified for Darbar: the phone just removed can pair again
         openPairing(requestedBy: requestedBy, byDevice: nil)
         followRequest(named: requestedBy)
     }
