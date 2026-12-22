@@ -88,7 +88,11 @@ final class ControlServer: @unchecked Sendable {
     private func acceptAll() {
         while true {
             let fd = accept(listenFD, nil, nil)
-            guard fd >= 0 else { return }                       // EAGAIN: nothing more waiting
+            guard fd >= 0 else {                                // EAGAIN: nothing more waiting
+                // out of descriptors: the waiting connection keeps the source firing, so rest a second, not spin
+                if errno == EMFILE || errno == ENFILE { usleep(1_000_000) }
+                return
+            }
             // Replies are written blocking, with a timeout, so a client that stops reading is dropped, not waited for.
             _ = fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) & ~O_NONBLOCK)
             _ = fcntl(fd, F_SETFD, FD_CLOEXEC)
@@ -158,7 +162,10 @@ final class ControlClient: @unchecked Sendable {
     func start(onLine: @escaping @Sendable (ControlClient, Data) -> Void, onClose: @escaping @Sendable (ControlClient) -> Void) {
         self.onClose = onClose
         let source = DispatchSource.makeReadSource(fileDescriptor: fd, queue: queue)
-        source.setEventHandler { [weak self] in self?.readSome(onLine) }
+        // The source holds the client, strongly: nothing else does. (Weakly, the client was gone as soon as acceptAll
+        // returned: no request was ever read or answered, and every connection stayed open. On Ankush's Mac, 22 Dec,
+        // the menu said "starting…" for ever.) `shut` cancels the source, which lets the client go.
+        source.setEventHandler { self.readSome(onLine) }
         source.setCancelHandler { [fd] in _ = Darwin.close(fd) }
         self.source = source
         source.resume()
