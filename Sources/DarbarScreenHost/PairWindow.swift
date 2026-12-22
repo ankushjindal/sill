@@ -134,7 +134,7 @@ final class PairWindowController: NSWindowController, NSWindowDelegate {
         guard showingCode, let expiresAt else { return }
         let left = max(0, Int(expiresAt.timeIntervalSinceNow.rounded()))
         let time = String(format: "%d:%02d", left / 60, left % 60)
-        detail.stringValue = "Open Screen in Darbar on your iPhone, or scan this code with Sill on an iPhone or iPad. "
+        detail.stringValue = "Open Screen in Darbar on your iPhone, then point it at this code. "
             + "This code works once, for \(time)."
     }
 
