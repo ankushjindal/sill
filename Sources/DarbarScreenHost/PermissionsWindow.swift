@@ -34,7 +34,7 @@ final class PermissionsWindowController: NSWindowController, NSWindowDelegate {
     required init?(coder: NSCoder) { fatalError("not from a nib") }
 
     private func build() {
-        let intro = NSTextField(wrappingLabelWithString: "Screen shows this Mac on your iPhone through Darbar. macOS asks you to allow it twice.")
+        let intro = NSTextField(wrappingLabelWithString: "Screen shows this Mac on your iPhone through Darbar. macOS asks you to allow two things; its lists may call it Darbar.")
         intro.preferredMaxLayoutWidth = 410
         let screenButton = NSButton(title: "Allow…", target: self, action: #selector(allowScreen(_:)))
         let accessButton = NSButton(title: "Allow…", target: self, action: #selector(allowAccess(_:)))
@@ -45,47 +45,52 @@ final class PermissionsWindowController: NSWindowController, NSWindowDelegate {
         note.preferredMaxLayoutWidth = 410
         note.textColor = .secondaryLabelColor
 
-        let rows = NSStackView(views: [
-            row("Screen Recording", "to show this Mac’s screen", screenState, screenButton),
-            row("Accessibility", "to click and type from your iPhone", accessState, accessButton),
+        // A grid and plain constraints from the top down (22 Dec: with stacks in a stack, the first row was drawn over the
+        // sentence above it on Ankush's Mac).
+        let rows = NSGridView(views: [
+            [words("Screen Recording", "to show this Mac’s screen"), screenState, screenButton],
+            [words("Accessibility", "to click and type from your iPhone"), accessState, accessButton],
         ])
-        rows.orientation = .vertical
-        rows.alignment = .leading
-        rows.spacing = 12
+        rows.rowSpacing = 14
+        rows.columnSpacing = 12
+        rows.rowAlignment = .none
+        rows.column(at: 0).width = 240
+        rows.column(at: 1).width = 70
+        for n in 0..<rows.numberOfRows { rows.row(at: n).yPlacement = .center }
 
-        let stack = NSStackView(views: [intro, rows, note, restartButton])
-        stack.orientation = .vertical
-        stack.alignment = .leading
-        stack.spacing = 16
-        stack.edgeInsets = NSEdgeInsets(top: 20, left: 24, bottom: 20, right: 24)
-        stack.translatesAutoresizingMaskIntoConstraints = false
         let content = NSView()
-        content.addSubview(stack)
+        let all: [NSView] = [intro, rows, note, restartButton]
+        for v in all {
+            v.translatesAutoresizingMaskIntoConstraints = false
+            v.setContentCompressionResistancePriority(.required, for: .vertical)
+            v.setContentHuggingPriority(.required, for: .vertical)
+            content.addSubview(v)
+            v.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 24).isActive = true
+        }
         NSLayoutConstraint.activate([
-            stack.leadingAnchor.constraint(equalTo: content.leadingAnchor),
-            stack.trailingAnchor.constraint(equalTo: content.trailingAnchor),
-            stack.topAnchor.constraint(equalTo: content.topAnchor),
-            stack.bottomAnchor.constraint(equalTo: content.bottomAnchor),
             content.widthAnchor.constraint(equalToConstant: 460),
+            intro.widthAnchor.constraint(equalToConstant: 410),
+            note.widthAnchor.constraint(equalToConstant: 410),
+            intro.topAnchor.constraint(equalTo: content.topAnchor, constant: 20),
+            rows.topAnchor.constraint(equalTo: intro.bottomAnchor, constant: 18),
+            note.topAnchor.constraint(equalTo: rows.bottomAnchor, constant: 18),
+            restartButton.topAnchor.constraint(equalTo: note.bottomAnchor, constant: 14),
+            content.bottomAnchor.constraint(greaterThanOrEqualTo: restartButton.bottomAnchor, constant: 20),
         ])
         window?.contentView = content
     }
 
-    private func row(_ title: String, _ why: String, _ state: NSTextField, _ button: NSButton) -> NSView {
+    private func words(_ title: String, _ why: String) -> NSView {
         let name = NSTextField(labelWithString: title)
         name.font = .systemFont(ofSize: 13, weight: .semibold)
         let reason = NSTextField(labelWithString: why)
         reason.textColor = .secondaryLabelColor
-        let words = NSStackView(views: [name, reason])
-        words.orientation = .vertical
-        words.alignment = .leading
-        words.spacing = 2
-        let line = NSStackView(views: [words, state, button])
-        line.orientation = .horizontal
-        line.spacing = 12
-        words.widthAnchor.constraint(equalToConstant: 240).isActive = true
-        state.widthAnchor.constraint(equalToConstant: 80).isActive = true
-        return line
+        let both = NSStackView(views: [name, reason])
+        both.orientation = .vertical
+        both.alignment = .leading
+        both.spacing = 2
+        both.setHuggingPriority(.required, for: .vertical)
+        return both
     }
 
     func show() {
@@ -112,7 +117,7 @@ final class PermissionsWindowController: NSWindowController, NSWindowDelegate {
         let restart = host.restartSuggested && !screen
         restartButton?.isHidden = !restart
         if restart {
-            note.stringValue = "macOS gives Screen Recording to Darbar Screen only after it restarts. Allow it in System Settings, then restart it here; Darbar starts it again."
+            note.stringValue = "Turn on Darbar Screen (or Darbar) in System Settings. Then press Restart: macOS gives Screen Recording only after a restart."
         } else if screen && access {
             note.stringValue = "All set."
         } else {
