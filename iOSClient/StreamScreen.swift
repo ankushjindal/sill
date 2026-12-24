@@ -15,19 +15,19 @@ extension Color {
     }
 }
 
-enum Palette {
-    static let bar = Color(hex: 0x16181C)          // top bar and drawer background
-    static let control = Color(hex: 0x23262C)      // bar buttons, search field, selected row
-    static let controlOpen = Color(hex: 0x2C3550)  // a bar button whose thing is showing
-    static let accent = Color(hex: 0x9BB7FF)
-    static let text = Color(hex: 0xEEF0F3)
-    static let barLabel = Color(hex: 0xC4C9D1)     // the 11pt labels under the bar icons
-    static let muted = Color(hex: 0xA4ABB5)        // section headers, window counts, placeholder
-    static let panel = Color(hex: 0x1F2126)        // the stream panel behind the video
-    static let trackpad = Color(hex: 0x101215)     // the portrait trackpad's well
-    static let thumbBody = Color(hex: 0x26282D)    // thumbnail placeholder
-    static let thumbTitleBar = Color(hex: 0x34373D)
-    static let iconFallback = Color(hex: 0x3A3D44) // two-letter app badge
+enum Palette {   // Modified for Darbar: the tones are ScreenLook's (ScreenKit), from Darbar's dark tokens
+    static let bar = ScreenLook.bar          // top bar and drawer background
+    static let control = ScreenLook.control      // bar buttons, search field, selected row
+    static let controlOpen = ScreenLook.controlOpen  // a bar button whose thing is showing
+    static let accent = ScreenLook.accent
+    static let text = ScreenLook.text
+    static let barLabel = ScreenLook.barLabel     // the 11pt labels under the bar icons
+    static let muted = ScreenLook.muted        // section headers, window counts, placeholder
+    static let panel = ScreenLook.panel        // the stream panel behind the video
+    static let trackpad = ScreenLook.trackpad     // the portrait trackpad's well
+    static let thumbBody = ScreenLook.thumbBody    // thumbnail placeholder
+    static let thumbTitleBar = ScreenLook.thumbTitleBar
+    static let iconFallback = ScreenLook.iconFallback // two-letter app badge
 }
 
 // MARK: - Layout selection
@@ -523,6 +523,7 @@ struct StreamScreen: View {
         .onChange(of: windowMenu) { _, menu in if menu != nil { setSettings(false) } }
         // Full screen takes the whole screen; otherwise the bottom alone, under the home indicator, as before.
         .ignoresSafeArea(edges: chromeHidden ? .all : .bottom)
+        .preference(key: ScreenFullKey.self, value: chromeHidden)   // Modified for Darbar: its top bar goes too (ScreenRoot)
         .onAppear {
             // Where the software keyboard is, from now on: the laptop pose's key row follows it (#215).
             _ = KeyboardFrameMonitor.shared
@@ -1388,7 +1389,7 @@ struct StreamScreen: View {
         // bar's room it had while shown (hidden now, the status bar comes back as the controls land). An iPhone's
         // top inset is its sensor housing's, the same either way, and a turn while hidden changes it.
         let pad = !DuoLayout.phoneArrangement      // an iPad's idiom (DEBUG `-SillIdiom` changes it, as for the layouts)
-        let insets = FullScreenPolicy.Insets(top: pad ? (shownInsets?.top ?? now.top) : now.top, left: now.left,
+        let insets = FullScreenPolicy.Insets(top: (pad ? (shownInsets?.top ?? now.top) : now.top) + ScreenTopBar.streamHeight, left: now.left,   // Modified for Darbar: under its top bar
                                              bottom: now.bottom, right: now.right)
         let shown = CGRect(x: insets.left, y: insets.top, width: max(0, size.width - insets.left - insets.right),
                            height: max(0, size.height - insets.top))
@@ -1455,9 +1456,9 @@ struct StreamScreen: View {
     /// `thumbnails`: false for a phone with Larger Picture. `features`: `tourFeatures`.
     private func tourCopy(_ run: TourRun, _ layout: TourLayout, keysOnItsSide: Bool = false, thumbnails: Bool = true,
                           features: TourFeatures) -> TourCopy {
-        TourPolicy.copy(run.at, layout, mac: client.macName, device: StreamClient.deviceWord,
+        ScreenCopy.tour(TourPolicy.copy(run.at, layout, mac: client.macName, device: StreamClient.deviceWord,   // Modified for Darbar: "Text" for "Aa"
                         voiceOver: tourVoiceOver, firstOfRun: run.firstOfRun, keysOnItsSide: keysOnItsSide,
-                        thumbnails: thumbnails, features: features)
+                        thumbnails: thumbnails, features: features))
     }
 
     /// What the tour's words depend on now (TourFeatures): the Menus button on screen (its target
@@ -2076,7 +2077,7 @@ private struct TopBar: View {
                              unavailableHint: client.textScaleUnavailableHint)
                 .tourTarget(.textSize)
 
-            button(open: keyboardShown, symbol: "keyboard", label: "Keyboard",
+            button(open: keyboardShown || client.wantsKeyboard, symbol: "keyboard", label: "Keyboard",   // Modified for Darbar: lit on a locked Mac
                    accessibilityLabel: keyboardShown ? "Hide the keyboard" : "Show the keyboard",
                    action: { setSettings(false, false); toggleKeyboard() })
                 .opacity(scaleOpen ? 0 : 1)
@@ -2086,7 +2087,7 @@ private struct TopBar: View {
             // The Desktop on the Mac's stop it shows, and with two stops or more the next at a tap
             // (DesktopDisplays): "Desktop 2", a dot per stop while the Desktop streams.
             let desktop = client.desktopButton
-            button(open: client.active == .desktop, symbol: "desktopcomputer", label: desktop.label,
+            button(open: client.active == .desktop && !client.wantsKeyboard, symbol: "desktopcomputer", label: desktop.label,   // Modified for Darbar
                    accessibilityLabel: desktop.accessibilityLabel,
                    action: { client.tapDesktop() })
                 .desktopStops(desktop, inset: metrics.buttonHeight >= 60 ? 5 : 3.5)
@@ -2275,14 +2276,18 @@ struct TextScaleControl: View {
     var body: some View {
         VStack(spacing: iconBox == nil ? 2 : iconSpacing) {
             if let iconBox {
-                Text("Aa")
+                Text("Text")   // Modified for Darbar: was "Aa"
                     .font(.system(size: height >= 60 ? 19 : 17, weight: .semibold))
                     .foregroundStyle(Palette.text)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
                     .frame(height: iconBox)
             } else {
-                Text("Aa")
+                Text("Text")   // Modified for Darbar: was "Aa"
                     .font(.system(size: height >= 60 ? 19 : 17, weight: .semibold))
                     .foregroundStyle(Palette.text)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
             }
             Text(TextScale.title(at: position))
                 .font(.system(size: 11, weight: .medium))
@@ -2509,6 +2514,7 @@ struct WindowStrip: View {
                                      .init(color: .black, location: fade),
                                      .init(color: .clear, location: 1)],
                              startPoint: .leading, endPoint: .trailing))
+        .overlay { ScreenLockLine(client: client) }   // Modified for Darbar: the band is empty while the Mac is locked
         .onChange(of: client.windows) { _, now in
             // A window that closed or minimized takes its menu, and any drag, with it.
             if let id = menuFor, !now.contains(where: { $0.id == id }) { closeMenu() }

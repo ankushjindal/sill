@@ -367,6 +367,7 @@ struct PortraitStreamScreen: View {
     /// takes it down), at the row's height and gaps. No tour target: the tour takes the keyboard down.
     private func rowAlone(_ rect: CGRect) -> some View {
         KeyRow(metrics: metrics.keyboardRow(caps: rect.height), keys: .full, latched: $latched, keyboardShown: keyboardShown,
+               keyboardLit: client.wantsKeyboard,   // Modified for Darbar
                send: { client.sendFromKeyRow($0) },
                toggleKeyboard: { overlay.toggleKeyboard() },
                showSpotlight: client.active == .desktop)
@@ -598,7 +599,7 @@ struct PortraitStreamScreen: View {
                              unavailableHint: client.textScaleUnavailableHint)
                 .tourTarget(.textSize)
 
-            barButton(open: keyboardShown, symbol: "keyboard", label: "Keyboard", width: width,
+            barButton(open: keyboardShown || client.wantsKeyboard, symbol: "keyboard", label: "Keyboard", width: width,   // Modified for Darbar: lit on a locked Mac
                       accessibilityLabel: keyboardShown ? "Hide the keyboard" : "Show the keyboard",
                       action: {
                           setSettings(false, false)
@@ -700,6 +701,7 @@ struct PortraitStreamScreen: View {
     /// A key row key keeps what the sprite shows (StreamClient.sendFromKeyRow).
     private func keyRow(_ keys: KeyRow.Keys, hidden: Bool = false) -> some View {
         KeyRow(metrics: metrics, keys: keys, latched: $latched, keyboardShown: keyboardShown,
+               keyboardLit: client.wantsKeyboard,   // Modified for Darbar
                send: { client.sendFromKeyRow($0) },
                toggleKeyboard: { overlay.toggleKeyboard() },
                showSpotlight: client.active == .desktop, hidden: hidden)
@@ -765,9 +767,9 @@ struct PortraitStreamScreen: View {
 
     /// The Desktop on the Mac's stop it shows, and with two stops or more the next at a tap
     /// (DesktopDisplays): "Desktop 2", a dot per stop while the Desktop streams, in each bar's bottom margin.
-    private func desktopButton(width: CGFloat? = nil) -> some View {
+    private func desktopButton(width: CGFloat? = nil) -> some View {   // Modified for Darbar: not lit on a locked Mac
         let desktop = client.desktopButton
-        return barButton(open: client.active == .desktop, symbol: "desktopcomputer", label: desktop.label, width: width,
+        return barButton(open: client.active == .desktop && !client.wantsKeyboard, symbol: "desktopcomputer", label: desktop.label, width: width,
                          accessibilityLabel: desktop.accessibilityLabel,
                          action: { client.tapDesktop() })
             .desktopStops(desktop, inset: metrics.phone ? 1.5 : metrics.buttonHeight >= 58 ? 3.5 : 2.5,
@@ -998,6 +1000,7 @@ private struct KeyRow: View {
     let keys: Keys
     @Binding var latched: KeyModifiers
     let keyboardShown: Bool
+    let keyboardLit: Bool   // Modified for Darbar: the keyboard cap lit on a locked Mac
     let send: (InputEvent) -> Void
     let toggleKeyboard: () -> Void
     /// Spotlight's panel is its own Mac window, so it only shows up in the stream while the whole
@@ -1083,12 +1086,12 @@ private struct KeyRow: View {
         case .modifier(let title, let flag, let label):
             latchKey(key, title, flag, label: label)
         case .keyboard:
-            cap(open: keyboardShown,
+            cap(open: keyboardShown || keyboardLit,
                 label: keyboardShown ? "Hide the keyboard" : "Show the keyboard",
                 action: { tap(key) }) {
                 Image(systemName: "keyboard")
                     .font(.system(size: 20))
-                    .foregroundStyle(keyboardShown ? Palette.accent : Palette.text)
+                    .foregroundStyle(keyboardShown || keyboardLit ? Palette.accent : Palette.text)
             }
         case .spotlight:
             cap(open: false, label: "Open Spotlight on the Mac", action: { tap(key) }) {

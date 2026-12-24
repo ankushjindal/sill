@@ -15,6 +15,11 @@ Upstream files (each marked "Modified for Darbar"):
 |---|---|
 | `Package.swift` | the `DarbarScreenHost` product and executable target; the WebRTC package (`stasel/WebRTC`, exact `159.0.0`) as a dependency of that target only |
 | `iOSClient/StreamClient+Remote.swift` | `keepsLoopback` is also true when the app sets the `UserDefaults` bool `Darbar.screenRelay`, so a release build keeps and dials 127.0.0.1 (ScreenKit's local listener). DEBUG builds were already true. 4.2.1 (22 Dec): a Mac that refuses this device's key on a remote dial is marked `revoked`, as after its goodbye `removed`, and `dialSaved` never dials a revoked record; `PairingProblem.noWindow`, for a pairing window that could not be reached for a reason this device can't tell |
+| `iOSClient/StreamScreen.swift` | 4.2.4 (24 Dec): `Palette`'s twelve tones are `ScreenLook`'s; Full Screen is told to our top bar (`ScreenFullKey`), and the keys sliding back in are laid out under it; the text key says "Text" for "Aa", and the tour's cards with it; the empty band of windows says why on a locked Mac (`ScreenLockLine`), Keyboard lit there and not Desktop |
+| `iOSClient/PortraitStreamScreen.swift` | 4.2.4: Keyboard lit and Desktop not on a locked Mac |
+| `iOSClient/PictureInPicture.swift` | 4.2.4: `supported` is false, so the switch and its window are gone: leaving the app ends our link |
+| `iOSClient/ClipboardChip.swift` | 4.2.4: the chip says "Paste on your Mac", not the Mac's name |
+| `iOSClient/InputOverlay.swift` | 4.2.4: a double tap on the black around the picture zooms it to 2x and back. A tap on the picture stays the Mac's |
 | `Sources/SillHost/StreamServer.swift` | `DarbarDoors.localOnly` (a `package` switch only Darbar Screen sets, before its coordinator): the home door becomes `.closed` (no listener, so no LAN door and no Bonjour) and `loopbackOnly` is true, so the remote door listens on 127.0.0.1 alone through upstream's TEST ONLY loopback path (`RemoteServer.startListener`). Three marked lines and the small enum at the top. It only narrows who reaches a door (review H3) |
 
 Our own files:
@@ -32,6 +37,10 @@ Our own files:
 | `PairWindow.swift`, `PermissionsWindow.swift`, `DevicesWindow.swift` | the three small windows (AppKit, no SwiftUI) |
 | `Upstream.swift`, `Log.swift` | the upstream version; log to `~/Library/Logs/Darbar/Screen.log` |
 | `Darbar/check-patch.sh` | fails when our patches or the upstream lines they rest on move (below) |
+
+The iPhone lines of 4.2.4 call darbar-app's `ios/App/ScreenKit/ScreenLook.swift` and `ios/App/ScreenRules/ScreenLookRules.swift`,
+so `iOSClient` builds inside darbar-app's ScreenKit target only: not the fork's own `Sill.xcodeproj`, nor `Tests/touchrig` or
+`Tests/checks/device-idle`, which compile those files alone.
 
 Nothing else upstream is edited. The wire is untouched: ScreenKit works with a stock Sill.app. Darbar Screen has no
 home door and its remote door is on 127.0.0.1, so a stock Sill client reaches it only through Darbar's WebRTC pipe

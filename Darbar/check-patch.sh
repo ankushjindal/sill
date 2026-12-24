@@ -154,10 +154,34 @@ if [ $# -ge 1 ]; then
     || bad "$1: StreamServer.init no longer sets homeMode where we choose the home door"
 fi
 
-# 6. Upstream files we must not have touched (anything else in the diff from the tag is ours or a mistake).
+# 6. Darbar's look and words over the picture (4.2.4): each line calls darbar-app's ios/App/ScreenKit/ScreenLook.swift or
+#    ScreenRules/ScreenLookRules.swift, so a rebase that drops one builds and quietly brings Sill's back.
+look() { # file, how many times, the text
+  n=$(grep -cF -- "$3" "iOSClient/$1")
+  [ "$n" = "$2" ] || bad "iOSClient/$1: expected $2 of \`$3\`, found $n"
+}
+[ "$(awk '/^enum Palette \{/{on=1} on{print} on&&/^\}$/{exit}' iOSClient/StreamScreen.swift | grep -c '= ScreenLook\.')" = 12 ] \
+  || bad "iOSClient/StreamScreen.swift: Palette's twelve tones are not all ScreenLook's"
+look StreamScreen.swift 1 '.preference(key: ScreenFullKey.self, value: chromeHidden)'
+look StreamScreen.swift 1 '+ ScreenTopBar.streamHeight'
+look StreamScreen.swift 1 'ScreenCopy.tour(TourPolicy.copy('
+look StreamScreen.swift 2 'Text("Text")'
+look StreamScreen.swift 0 'Text("Aa")'
+look StreamScreen.swift 1 '.overlay { ScreenLockLine(client: client) }'
+look StreamScreen.swift 2 'client.wantsKeyboard'
+look PortraitStreamScreen.swift 4 'client.wantsKeyboard'
+look PictureInPicture.swift 1 '// Modified for Darbar: not offered.'
+look ClipboardChip.swift 1 'private var mac: String { "your Mac" }'
+look InputOverlay.swift 1 'tapBesidePicture(at: point); return'
+LOOK_EX=()
+for f in StreamScreen PortraitStreamScreen PictureInPicture ClipboardChip InputOverlay; do
+  LOOK_EX+=(":!iOSClient/$f.swift")
+done
+
+# 7. Upstream files we must not have touched (anything else in the diff from the tag is ours or a mistake).
 if base=$(git describe --tags --abbrev=0 --match 'v*' 2>/dev/null); then
   touched=$(git diff --name-only "$base" -- . ':!Package.swift' ':!Package.resolved' ':!DARBAR.md' ':!Darbar' \
-            ':!Sources/DarbarScreenHost' ":!$FILE" ":!$SS")
+            ':!Sources/DarbarScreenHost' ":!$FILE" ":!$SS" "${LOOK_EX[@]}")
   [ -z "$touched" ] || bad "upstream files changed since $base besides our patch: $touched"
 fi
 

@@ -11,7 +11,7 @@ struct ClipboardChip: View {
     /// Paste on ‹Mac› Right Away (StreamClient.pasteRightAwayOn), for the words.
     @AppStorage(StreamClient.pasteRightAwayKey) private var pasteRightAway = true
 
-    private var mac: String { client.macName.isEmpty ? "the Mac" : client.macName }
+    private var mac: String { "your Mac" }   // Modified for Darbar: was the Mac's name
 
     var body: some View {
         ZStack(alignment: .trailing) {

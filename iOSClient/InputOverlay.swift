@@ -139,6 +139,8 @@ final class InputOverlayView: UIView, UITextInput, UIGestureRecognizerDelegate {
     /// The finger pan opened the Mac's scroll (its stroke was the Mac's when it began): its steps and its
     /// end go out. A pan whose stroke the picture took sends nothing at all.
     private var fingerScroll = false
+    /// Modified for Darbar: the last tap on the black around the picture (`tapBesidePicture`).
+    private var lastTapBeside: ScreenLookRules.Tap?
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -281,10 +283,29 @@ final class InputOverlayView: UIView, UITextInput, UIGestureRecognizerDelegate {
     /// composition on the device, as `touchesBegan` does.
     private func tap(at point: CGPoint) {
         setOwnPointer(nil, .none)
-        guard sendPointer(.move, at: point, clamped: false) != nil else { return }
+        guard sendPointer(.move, at: point, clamped: false) != nil else { tapBesidePicture(at: point); return }   // Modified for Darbar
         forgetTyped()
         sendPointer(.leftDown, at: point, clamped: false)
         sendPointer(.leftUp, at: point, clamped: false)
+    }
+
+    /// Modified for Darbar: a tap on the black around the picture, which sends the Mac nothing. Two of them zoom the
+    /// picture, and two more give the whole one back (ScreenLookRules). A tap on the picture never gets here: it has
+    /// clicked already, and two are the Mac's double click.
+    private func tapBesidePicture(at point: CGPoint) {
+        let rect = videoRect
+        guard rect.width > 0, rect.height > 0 else { return }
+        let now = ScreenLookRules.Tap(at: point, time: ProcessInfo.processInfo.systemUptime)
+        guard ScreenLookRules.isDouble(lastTapBeside, now) else { lastTapBeside = now; return }
+        lastTapBeside = nil
+        var z = zoom
+        if z.isZoomed {
+            z.reset()
+        } else {
+            let at = ScreenLookRules.anchor(point, picture: rect)
+            z.pinch(factor: ScreenLookRules.zoom, from: at, to: at, in: bounds.size)
+        }
+        withAnimation(.easeOut(duration: 0.2)) { zoom = z }
     }
 
     /// Long press: the right button, since there is no second finger to spare for it. What is composed

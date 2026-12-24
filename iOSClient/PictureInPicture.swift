@@ -77,7 +77,9 @@ final class PictureInPicture: NSObject {
         #if DEBUG
         if let raw = UserDefaults.standard.string(forKey: "SillPiPSupported") { return raw == "1" }
         #endif
-        return systemSupports
+        // Modified for Darbar: not offered. Leaving the app ends our link (ScreenRelay), so its window would stop at
+        // once; the Settings switch goes with it. Back to `systemSupports` when a session outlives the app.
+        return false
     }
 
     // MARK: Offered
