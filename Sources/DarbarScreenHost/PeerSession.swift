@@ -1,6 +1,7 @@
 // Darbar Screen (Darbar's own file; DARBAR.md). Not part of upstream Sill.
 import Foundation
 import Network
+import SillHostCore
 import WebRTC
 
 /// One Screen session, phone to Mac, direct (plans/4.2-runner/screen-beta4-plan.md, "Contract v2"): the answering side
